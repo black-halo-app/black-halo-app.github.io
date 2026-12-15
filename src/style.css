@@ -23,12 +23,24 @@ html, body {
 
 body { display: flex; flex-direction: column; }
 
+/* Native app (Capacitor): behave like an app, not a web page. */
+html.native,
+html.native body {
+  overscroll-behavior: none;           /* no rubber-band scrolling of the whole page */
+  -webkit-user-select: none;
+  user-select: none;                   /* no text selection when long-pressing buttons */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+button, .btn, input[type='range'] { touch-action: manipulation; } /* no double-tap zoom */
+
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 20px;
-  padding-top: max(12px, env(safe-area-inset-top));
+  /* Safe areas: notch / Dynamic Island on top, side cutouts in landscape. */
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px
+    max(20px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--line);
 }
 
@@ -79,6 +91,7 @@ body { display: flex; flex-direction: column; }
   align-items: center;
   justify-content: center;
   padding: 20px;
+  padding-left: max(20px, env(safe-area-inset-left));
   min-height: 0;
   overflow: hidden;
 }
@@ -91,7 +104,8 @@ body { display: flex; flex-direction: column; }
 .frame canvas {
   display: block;
   max-width: 100%;
-  max-height: calc(100vh - 110px);
+  /* dvh: the visible height, excluding mobile browser toolbars. */
+  max-height: calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   object-fit: contain;
   border-radius: 6px;
 }
@@ -108,6 +122,8 @@ body { display: flex; flex-direction: column; }
   border-left: 1px solid var(--line);
   background: var(--panel);
   padding: 20px;
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: max(20px, env(safe-area-inset-bottom)); /* home indicator */
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -153,6 +169,11 @@ body { display: flex; flex-direction: column; }
 
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .panel { border-left: 0; border-top: 1px solid var(--line); }
-  .frame canvas { max-height: 55vh; }
+  .stage { padding-right: max(20px, env(safe-area-inset-right)); }
+  .panel {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-left: max(20px, env(safe-area-inset-left));
+  }
+  .frame canvas { max-height: 55dvh; }
 }

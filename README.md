@@ -23,6 +23,32 @@ npm run dev:https
 
 Open the `https://192.168.…` "Network" URL it prints on the phone and accept the self-signed certificate warning.
 
+## Native apps (iOS and Android)
+
+The `ios/` and `android/` folders are [Capacitor](https://capacitorjs.com) projects that wrap the same web app.
+
+| | Needs |
+|---|---|
+| iOS | Xcode (from the Mac App Store). Uses Swift Package Manager, so no CocoaPods. A free Apple ID is enough to run on your own iPhone. |
+| Android | Android Studio (bundles the SDK and Java). |
+
+```bash
+npm run ios       # build the web app, sync it into ios/, open Xcode
+npm run android   # same for Android Studio
+```
+
+Then press Run in Xcode / Android Studio. After changing web code, `npm run sync` copies it into both projects.
+
+Native specifics:
+
+- **Permissions:** camera (`NSCameraUsageDescription` / `CAMERA`) and, on iOS, adding to Photos
+  (`NSPhotoLibraryAddUsageDescription`, needed by the share sheet's "Save Image").
+- **Saving:** the app writes the JPEG to its cache and opens the system share sheet (`src/platform.ts`).
+- **Exposure:** the slider appears only where the camera supports exposure compensation (Android).
+  iOS WebKit doesn't expose camera exposure to web content, so on iPhone it needs a native camera plugin later.
+- **App ID:** `app.blackhalo` in `capacitor.config.ts` is a placeholder; change it to a reverse domain you own
+  before publishing.
+
 ## How it works
 
 1. **Luminance pass** (`src/shaders/luminance.frag.ts`): the GPU shrinks the frame to a small grid
@@ -55,7 +81,8 @@ Open the `https://192.168.…` "Network" URL it prints on the phone and accept t
 | `src/renderer.ts` | WebGL context, frame upload, photo/live rendering |
 | `src/detect.ts` | Luminance analyzer (sync + async), blob detection |
 | `src/tracker.ts` | Hole tracking and smoothing |
-| `src/sources.ts` | Camera and demo-feed frame sources |
+| `src/sources.ts` | Camera (with exposure) and demo-feed frame sources |
+| `src/platform.ts` | Native vs web: share sheet, Web Share, download |
 | `src/gl/lut.ts` | Lensing lookup table |
 | `src/gl/postfx.ts` | Scene targets, bloom pyramid, final pass |
 | `src/shaders/chunks.ts` | Shared GLSL: physics, disk shading, tone mapping |
@@ -66,5 +93,7 @@ Open the `https://192.168.…` "Network" URL it prints on the phone and accept t
 - [x] Phase 1: web photo mode
 - [x] Phase 2: camera mode (async detection, tracking, lensing lookup table)
 - [x] Phase 3: bloom, full-resolution tiled export, high-quality camera capture
-- [ ] Capacitor shells for iOS and Android (exposure lock, save to gallery, share)
+- [x] Phase 4: Capacitor shells for iOS and Android (permissions, native share/save, exposure on Android)
+- [ ] App icons and splash screens
+- [ ] Native camera plugin for iOS exposure control
 - [ ] PWA (offline, installable)

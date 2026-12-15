@@ -5,6 +5,7 @@ import { MAX_HOLES } from './shaders/chunks';
 import { createDemoScene } from './demo';
 import { HoleTracker } from './tracker';
 import { CameraSource, DemoFeed, type Facing, type FrameSource } from './sources';
+import { isNative, platform, saveOrShare, type SaveResult } from './platform';
 
 type Mode = 'photo' | 'camera';
 
@@ -58,6 +59,8 @@ let photoSource: HTMLCanvasElement | null = null;
 /** The original file, re-decoded at full resolution on export (null for the demo scene). */
 let photoFile: File | null = null;
 let exporting = false;
+/** A slider moved during an export; re-render the preview when it's done. */
+let exportDirty = false;
 
 const detectOptions = (): DetectOptions => ({
   threshold: value('threshold'),
@@ -94,7 +97,11 @@ function scheduleUpdate(): void {
 }
 
 function renderPhoto(): void {
-  if (!renderer.grid || !photoSource || exporting) return;
+  if (exporting) {
+    exportDirty = true; // re-render once the export finishes
+    return;
+  }
+  if (!renderer.grid || !photoSource) return;
   const t0 = performance.now();
   holes = detectBlackHoles(renderer.grid, renderer.width, renderer.height, detectOptions());
   renderer.render(holes, renderParams(0), 'photo');
@@ -132,6 +139,8 @@ async function openFile(file: File | undefined): Promise<void> {
 /** Saves the photo at full resolution (tiled, exact ray tracing), matching the preview. */
 async function exportPhoto(): Promise<void> {
   if (!photoSource || exporting) return;
+  // Render now, in case Save is pressed before a pending preview frame has drawn.
+  renderPhoto();
   exporting = true;
   buttons.save.disabled = true;
   try {
@@ -146,14 +155,18 @@ async function exportPhoto(): Promise<void> {
         );
       }
     }
-    await saveImage(out);
-    setStatus(`Saved ${out.width}×${out.height} · ${plural(holes.length)}`);
+    const result = await saveImage(out);
+    setStatus(`${SAVE_MESSAGES[result]} ${out.width}×${out.height} · ${plural(holes.length)}`);
   } catch (err) {
     showError(err);
   } finally {
     exporting = false;
     buttons.save.disabled = false;
-    scheduleUpdate(); // apply any slider moves made during the export
+    // Apply slider moves made during the export (only then, so the "Saved" message stays).
+    if (exportDirty) {
+      exportDirty = false;
+      scheduleUpdate();
+    }
   }
 }
 
@@ -190,6 +203,7 @@ async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   buttons.flip.disabled = !(source instanceof CameraSource);
   buttons.stop.disabled = false;
   buttons.capture.disabled = false;
+  configureExposure(source);
   lastFrame = fpsSince = performance.now();
   fpsFrames = 0;
   liveRaf = requestAnimationFrame(liveLoop);
@@ -201,6 +215,27 @@ function stopLive(): void {
   live = null;
   frame.classList.remove('mirrored');
   buttons.flip.disabled = buttons.stop.disabled = buttons.capture.disabled = true;
+  exposureControl.hidden = true;
+}
+
+const exposureControl = $<HTMLDivElement>('exposureControl');
+const exposureSlider = $<HTMLInputElement>('exposure');
+const exposureOut = $<HTMLOutputElement>('exposureOut');
+
+/** Shows the exposure slider only if this camera supports exposure compensation. */
+function configureExposure(source: FrameSource): void {
+  const range = source instanceof CameraSource ? source.exposure : null;
+  exposureControl.hidden = !range;
+  if (!range) return;
+  exposureSlider.min = String(range.min);
+  exposureSlider.max = String(range.max);
+  exposureSlider.step = String(range.step);
+  exposureSlider.value = String(range.value);
+  exposureOut.textContent = formatEv(range.value);
+}
+
+function formatEv(ev: number): string {
+  return `${ev > 0 ? '+' : ''}${ev.toFixed(1)} EV`;
 }
 
 function liveLoop(now: number): void {
@@ -228,7 +263,7 @@ function liveLoop(now: number): void {
   if (showMask.checked) drawOverlay();
 
   fpsFrames++;
-  if (now - fpsSince > 500) {
+  if (now - fpsSince > 500 && now > flashUntil) {
     const fps = (fpsFrames * 1000) / (now - fpsSince);
     fpsFrames = 0;
     fpsSince = now;
@@ -318,30 +353,43 @@ function drawOverlay(): void {
   }
 }
 
-/** Encodes a canvas as JPEG and downloads it. (toBlob snapshots the canvas synchronously.) */
-function saveImage(source: HTMLCanvasElement): Promise<void> {
-  return new Promise((resolve, reject) => {
+/**
+ * Encodes a canvas as JPEG and saves/shares it for the current platform.
+ * (toBlob snapshots the canvas synchronously, so the live loop can keep drawing.)
+ */
+async function saveImage(source: HTMLCanvasElement): Promise<SaveResult> {
+  const blob = await new Promise<Blob>((resolve, reject) =>
     source.toBlob(
-      (blob) => {
-        if (!blob) return reject(new Error('Could not encode the image.'));
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `black-halo-${Date.now()}.jpg`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        resolve();
-      },
+      (b) => (b ? resolve(b) : reject(new Error('Could not encode the image.'))),
       'image/jpeg',
       0.95,
-    );
-  });
+    ),
+  );
+  return saveOrShare(blob, `black-halo-${Date.now()}.jpg`);
 }
+
+const SAVE_MESSAGES: Record<SaveResult, string> = {
+  downloaded: 'Saved',
+  shared: 'Shared',
+  cancelled: 'Not saved',
+};
 
 /** Camera capture: re-render this exact frame with full ray tracing, then save it. */
 function captureLive(): void {
   if (!live) return;
   renderer.render(holes, renderParams(liveTime), 'photo');
-  saveImage(canvas).catch(showError);
+  saveImage(canvas)
+    .then((result) => {
+      if (result !== 'cancelled') flashStatus(`${SAVE_MESSAGES[result]} ${canvas.width}×${canvas.height}`);
+    })
+    .catch(showError);
+}
+
+/** Shows a message briefly in camera mode, where the status line is refreshed every 500 ms. */
+let flashUntil = 0;
+function flashStatus(text: string): void {
+  setStatus(text);
+  flashUntil = performance.now() + 2000;
 }
 
 function plural(n: number): string {
@@ -359,10 +407,37 @@ function showError(err: unknown): void {
   console.error(err);
 }
 
+// ---- app lifecycle --------------------------------------------------------
+
+if (isNative) document.documentElement.classList.add('native', platform);
+
+/**
+ * Release the camera while the app/tab is in the background (iOS cuts it off
+ * anyway) and bring it back, same lens, when the user returns.
+ */
+let resumeFacing: Facing | null = null;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (live instanceof CameraSource) {
+      resumeFacing = live.facing;
+      stopLive();
+    }
+  } else if (resumeFacing) {
+    const facing = resumeFacing;
+    resumeFacing = null;
+    if (mode === 'camera') void startLive(() => CameraSource.open(facing));
+  }
+});
+
 // ---- wiring -------------------------------------------------------------
 
 for (const { el } of Object.values(sliders)) el.addEventListener('input', scheduleUpdate);
 showMask.addEventListener('change', drawOverlay);
+exposureSlider.addEventListener('input', () => {
+  const ev = parseFloat(exposureSlider.value);
+  exposureOut.textContent = formatEv(ev);
+  if (live instanceof CameraSource) live.setExposure(ev).catch((err) => console.warn('Exposure', err));
+});
 
 document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => {
   tab.addEventListener('click', () => setMode(tab.dataset.tab as Mode));

@@ -70,6 +70,11 @@
           <label for="glow">Glow <output id="glowOut"></output></label>
           <input id="glow" type="range" min="0" max="1" step="0.01" value="0.4" />
         </div>
+        <div class="control" id="exposureControl" hidden>
+          <label for="exposure">Camera exposure <output id="exposureOut"></output></label>
+          <input id="exposure" type="range" min="-2" max="2" step="0.1" value="0" />
+          <p class="hint">Lower it if walls or sky turn into black holes.</p>
+        </div>
         <label class="check"><input id="showMask" type="checkbox" /> Show detection</label>
 
         <p class="status" id="status">No photo loaded.</p>
