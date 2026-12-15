@@ -3,6 +3,9 @@
 Turns light sources in photos and the live camera into Interstellar-style black holes.
 Everything runs on the device: no server, no ML model.
 
+**Try it live: https://black-halo-app.github.io/** (camera mode works on phones too).
+Every push to `main` redeploys it via GitHub Actions (`.github/workflows/deploy.yml`).
+
 ## Run
 
 ```bash
