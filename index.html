@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#05060a" />
+    <title>Black Halo</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1 class="logo"><span class="logo-mark" aria-hidden="true"></span>Black Halo</h1>
+      <nav class="modes" role="tablist" aria-label="Mode">
+        <button role="tab" aria-selected="true" class="mode active" data-mode="photo">Photo</button>
+        <button role="tab" aria-selected="false" class="mode" data-mode="camera" disabled title="Coming in the next step">
+          Camera <small>soon</small>
+        </button>
+      </nav>
+    </header>
+
+    <main class="layout">
+      <section class="stage" id="stage">
+        <div class="empty" id="empty">
+          <p>Drop a photo with lights in it</p>
+          <div class="row">
+            <label class="btn primary">
+              Choose photo
+              <input id="file" type="file" accept="image/*" hidden />
+            </label>
+            <button class="btn" id="demo">Try demo scene</button>
+          </div>
+        </div>
+        <div class="frame" id="frame" hidden>
+          <canvas id="canvas"></canvas>
+          <canvas id="overlay" hidden></canvas>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="control">
+          <label for="threshold">Luminosity threshold <output id="thresholdOut"></output></label>
+          <input id="threshold" type="range" min="0.5" max="1" step="0.005" value="0.9" />
+          <p class="hint">How bright a spot must be to become a black hole.</p>
+        </div>
+        <div class="control">
+          <label for="size">Size <output id="sizeOut"></output></label>
+          <input id="size" type="range" min="0.4" max="3" step="0.05" value="1.2" />
+        </div>
+        <div class="control">
+          <label for="tilt">Disk tilt <output id="tiltOut"></output></label>
+          <input id="tilt" type="range" min="0" max="35" step="0.5" value="8" />
+        </div>
+        <div class="control">
+          <label for="doppler">Doppler beaming <output id="dopplerOut"></output></label>
+          <input id="doppler" type="range" min="0" max="1" step="0.01" value="0.5" />
+        </div>
+        <div class="control">
+          <label for="tint">Light color tint <output id="tintOut"></output></label>
+          <input id="tint" type="range" min="0" max="1" step="0.01" value="0.35" />
+        </div>
+        <div class="control">
+          <label for="brightness">Disk brightness <output id="brightnessOut"></output></label>
+          <input id="brightness" type="range" min="0.3" max="5" step="0.05" value="1.8" />
+        </div>
+        <label class="check"><input id="showMask" type="checkbox" /> Show detection</label>
+
+        <p class="status" id="status">No photo loaded.</p>
+
+        <div class="row">
+          <label class="btn">
+            Open…
+            <input id="file2" type="file" accept="image/*" hidden />
+          </label>
+          <button class="btn primary" id="save" disabled>Save image</button>
+        </div>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
