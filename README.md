@@ -40,6 +40,12 @@ Open the `https://192.168.…` "Network" URL it prints on the phone and accept t
    - Photo mode traces every pixel exactly.
    - Camera mode traces once into a lensing lookup table (4 half-float textures, rebuilt only when the
      tilt changes) and just reads it each frame, which is fast enough for phones.
+5. **Bloom** (`src/gl/postfx.ts`, `src/shaders/post.frag.ts`): the composite shader also writes the disk's raw
+   HDR light to a second render target; a dual-filter (Kawase) pyramid blurs it, and the final pass adds it
+   back with a soft shoulder above white.
+6. **Export**: photos are previewed at up to 2048 px and saved at full resolution (up to 16 MP / the GPU's
+   texture limit) by re-rendering in 512 px tiles with exact ray tracing; bloom is reused from the preview.
+   Camera captures re-render the current frame with exact ray tracing.
 
 ## Code map
 
@@ -51,6 +57,7 @@ Open the `https://192.168.…` "Network" URL it prints on the phone and accept t
 | `src/tracker.ts` | Hole tracking and smoothing |
 | `src/sources.ts` | Camera and demo-feed frame sources |
 | `src/gl/lut.ts` | Lensing lookup table |
+| `src/gl/postfx.ts` | Scene targets, bloom pyramid, final pass |
 | `src/shaders/chunks.ts` | Shared GLSL: physics, disk shading, tone mapping |
 | `src/shaders/composite.frag.ts` | Final shader, traced or LUT variant |
 
@@ -58,6 +65,6 @@ Open the `https://192.168.…` "Network" URL it prints on the phone and accept t
 
 - [x] Phase 1: web photo mode
 - [x] Phase 2: camera mode (async detection, tracking, lensing lookup table)
-- [ ] Bloom and glow polish, high-quality export at full resolution
+- [x] Phase 3: bloom, full-resolution tiled export, high-quality camera capture
 - [ ] Capacitor shells for iOS and Android (exposure lock, save to gallery, share)
 - [ ] PWA (offline, installable)

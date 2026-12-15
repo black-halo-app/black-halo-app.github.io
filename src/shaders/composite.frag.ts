@@ -40,7 +40,7 @@ HoleSample sampleHole(vec2 q) { return traceHole(q); }
 
 const GLSL_MAIN = /* glsl */ `
 void main() {
-  vec2 px = gl_FragCoord.xy;
+  vec2 px = gl_FragCoord.xy + u_offset;   // full-image pixel (tiles add their origin)
   vec2 totalOffset = vec2(0.0);
   float visible = 1.0;   // 0 inside any shadow
   float transmit = 1.0;  // light passing through all disks in front
@@ -75,6 +75,8 @@ void main() {
 
   vec3 color = bg * visible * transmit + toneMapDisk(disk);
   outColor = vec4(toSRGB(color), 1.0);
+  // Raw HDR disk light for bloom (ignored when rendering straight to the canvas).
+  outGlow = vec4(min(disk, vec3(32.0)), 1.0);
 }
 `;
 
@@ -91,7 +93,8 @@ precision highp float;
 #define STEPS ${steps}
 
 uniform sampler2D u_image;
-uniform vec2 u_size;               // canvas/image size in px
+uniform vec2 u_size;               // full image size in px
+uniform vec2 u_offset;             // tile origin in px (0 unless exporting in tiles)
 uniform int u_count;               // number of active holes
 uniform vec3 u_holes[MAX_HOLES];   // xy = center px (y-up), z = Rs in px
 uniform vec3 u_tints[MAX_HOLES];   // light-source color, 0..1
@@ -100,7 +103,8 @@ uniform float u_tintAmount;
 uniform float u_diskBrightness;
 uniform float u_time;              // disk rotation phase
 
-out vec4 outColor;
+layout(location = 0) out vec4 outColor;  // final picture (sRGB)
+layout(location = 1) out vec4 outGlow;   // linear HDR disk light, feeds bloom
 ${GLSL_CONSTANTS}
 ${GLSL_NOISE}
 ${GLSL_COLOR}

@@ -30,7 +30,12 @@ const sliders = {
   doppler: { el: $<HTMLInputElement>('doppler'), fmt: (v: number) => `${Math.round(v * 100)}%` },
   tint: { el: $<HTMLInputElement>('tint'), fmt: (v: number) => `${Math.round(v * 100)}%` },
   brightness: { el: $<HTMLInputElement>('brightness'), fmt: (v: number) => v.toFixed(2) },
+  glow: { el: $<HTMLInputElement>('glow'), fmt: (v: number) => `${Math.round(v * 100)}%` },
 };
+
+/** Export limits: the GPU's texture size and ~16 MP (iOS Safari's canvas area limit). */
+const EXPORT_MAX_SIDE = 8192;
+const EXPORT_MAX_PIXELS = 16_000_000;
 type SliderKey = keyof typeof sliders;
 const value = (k: SliderKey) => parseFloat(sliders[k].el.value);
 
@@ -42,9 +47,17 @@ try {
   throw err;
 }
 
+if (!renderer.hasBloom) {
+  sliders.glow.el.disabled = true;
+  sliders.glow.el.title = 'Glow needs float render targets, which this GPU lacks.';
+}
+
 let mode: Mode = 'photo';
 let holes: BlackHole[] = [];
 let photoSource: HTMLCanvasElement | null = null;
+/** The original file, re-decoded at full resolution on export (null for the demo scene). */
+let photoFile: File | null = null;
+let exporting = false;
 
 const detectOptions = (): DetectOptions => ({
   threshold: value('threshold'),
@@ -57,6 +70,7 @@ const renderParams = (time: number): RenderParams => ({
   doppler: value('doppler'),
   tintAmount: value('tint'),
   diskBrightness: value('brightness'),
+  glow: renderer.hasBloom ? value('glow') : 0,
   time,
 });
 
@@ -80,7 +94,7 @@ function scheduleUpdate(): void {
 }
 
 function renderPhoto(): void {
-  if (!renderer.grid || !photoSource) return;
+  if (!renderer.grid || !photoSource || exporting) return;
   const t0 = performance.now();
   holes = detectBlackHoles(renderer.grid, renderer.width, renderer.height, detectOptions());
   renderer.render(holes, renderParams(0), 'photo');
@@ -109,8 +123,37 @@ async function openFile(file: File | undefined): Promise<void> {
   setStatus('Loading…');
   try {
     setPhoto(await loadPhoto(file, renderer.maxImageSide));
+    photoFile = file;
   } catch (err) {
     showError(err);
+  }
+}
+
+/** Saves the photo at full resolution (tiled, exact ray tracing), matching the preview. */
+async function exportPhoto(): Promise<void> {
+  if (!photoSource || exporting) return;
+  exporting = true;
+  buttons.save.disabled = true;
+  try {
+    let out: HTMLCanvasElement = canvas;
+    if (photoFile) {
+      setStatus('Exporting… decoding photo');
+      const maxSide = Math.min(renderer.maxTextureSize, EXPORT_MAX_SIDE);
+      const full = await loadPhoto(photoFile, maxSide, EXPORT_MAX_PIXELS);
+      if (full.width > renderer.width) {
+        out = await renderer.renderFullResolution(full, holes, renderParams(0), (f) =>
+          setStatus(`Exporting… ${Math.round(f * 100)}%`),
+        );
+      }
+    }
+    await saveImage(out);
+    setStatus(`Saved ${out.width}×${out.height} · ${plural(holes.length)}`);
+  } catch (err) {
+    showError(err);
+  } finally {
+    exporting = false;
+    buttons.save.disabled = false;
+    scheduleUpdate(); // apply any slider moves made during the export
   }
 }
 
@@ -122,6 +165,8 @@ let liveRaf = 0;
 let lastFrame = 0;
 let fpsFrames = 0;
 let fpsSince = 0;
+/** Disk rotation phase of the last live frame (so captures match what was on screen). */
+let liveTime = 0;
 
 async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   stopLive();
@@ -178,7 +223,8 @@ function liveLoop(now: number): void {
   renderer.requestDetection();
 
   holes = tracker.step(dt, MAX_HOLES);
-  renderer.render(holes, renderParams((now / 1000) * 0.8), 'live');
+  liveTime = (now / 1000) * 0.8;
+  renderer.render(holes, renderParams(liveTime), 'live');
   if (showMask.checked) drawOverlay();
 
   fpsFrames++;
@@ -272,15 +318,30 @@ function drawOverlay(): void {
   }
 }
 
-function saveCanvas(): void {
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `black-halo-${Date.now()}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, 'image/png');
+/** Encodes a canvas as JPEG and downloads it. (toBlob snapshots the canvas synchronously.) */
+function saveImage(source: HTMLCanvasElement): Promise<void> {
+  return new Promise((resolve, reject) => {
+    source.toBlob(
+      (blob) => {
+        if (!blob) return reject(new Error('Could not encode the image.'));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `black-halo-${Date.now()}.jpg`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        resolve();
+      },
+      'image/jpeg',
+      0.95,
+    );
+  });
+}
+
+/** Camera capture: re-render this exact frame with full ray tracing, then save it. */
+function captureLive(): void {
+  if (!live) return;
+  renderer.render(holes, renderParams(liveTime), 'photo');
+  saveImage(canvas).catch(showError);
 }
 
 function plural(n: number): string {
@@ -315,7 +376,10 @@ for (const id of ['file', 'file2']) {
   });
 }
 
-$('demo').addEventListener('click', () => setPhoto(createDemoScene()));
+$('demo').addEventListener('click', () => {
+  photoFile = null;
+  setPhoto(createDemoScene());
+});
 $('startCamera').addEventListener('click', () => void startLive(() => CameraSource.open('environment')));
 $('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed()));
 buttons.flip.addEventListener('click', () => {
@@ -327,8 +391,8 @@ buttons.stop.addEventListener('click', () => {
   showFrame(false);
   setStatus('Camera is off.');
 });
-buttons.save.addEventListener('click', saveCanvas);
-buttons.capture.addEventListener('click', saveCanvas);
+buttons.save.addEventListener('click', () => void exportPhoto());
+buttons.capture.addEventListener('click', captureLive);
 
 stage.addEventListener('dragover', (e) => {
   e.preventDefault();
