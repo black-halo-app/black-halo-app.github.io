@@ -11,6 +11,9 @@
 
 * { box-sizing: border-box; }
 
+/* Class display rules (flex, etc.) would otherwise override the hidden attribute. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;
@@ -92,6 +95,7 @@ body { display: flex; flex-direction: column; }
   object-fit: contain;
   border-radius: 6px;
 }
+.frame.mirrored { transform: scaleX(-1); }
 #overlay {
   position: absolute;
   inset: 0;

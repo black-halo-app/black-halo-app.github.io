@@ -71,6 +71,13 @@ export function createImageTexture(
   return tex;
 }
 
+/** Re-uploads a new frame (video, canvas) into an existing texture. */
+export function updateTexture(gl: WebGL2RenderingContext, tex: WebGLTexture, source: TexImageSource): void {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+}
+
 export interface RenderTarget {
   fbo: WebGLFramebuffer;
   tex: WebGLTexture;

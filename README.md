@@ -1,6 +1,6 @@
 # Black Halo
 
-Turns light sources in photos (and soon, the live camera) into Interstellar-style black holes.
+Turns light sources in photos and the live camera into Interstellar-style black holes.
 Everything runs on the device: no server, no ML model.
 
 ## Run
@@ -10,24 +10,54 @@ npm install
 npm run dev
 ```
 
-Open the printed URL, then choose a photo or click **Try demo scene**.
+Open the printed URL. **Photo** mode: choose a photo or click **Try demo scene**.
+**Camera** mode: **Start camera**, or **Try demo feed** for an animated test scene without a camera.
+
+### On a phone
+
+Browsers only allow the camera over HTTPS (or on `localhost`). To test on a phone on the same Wi-Fi:
+
+```bash
+npm run dev:https
+```
+
+Open the `https://192.168.…` "Network" URL it prints on the phone and accept the self-signed certificate warning.
 
 ## How it works
 
-1. **Luminance pass** (`src/shaders/luminance.frag.ts`): the GPU shrinks the photo to a grid about 320 cells wide,
-   keeping the brightest sample in each cell (max-pooling) so small, intense lights survive.
+1. **Luminance pass** (`src/shaders/luminance.frag.ts`): the GPU shrinks the frame to a small grid
+   (320 cells wide for photos, 160 live), keeping the brightest sample in each cell (max-pooling) so small,
+   intense lights survive.
 2. **Detection** (`src/detect.ts`): connected components with hysteresis thresholding on that grid,
-   then sizing (the shadow of 2.6 Rs covers the light) and non-maximum suppression (max 8 holes).
-3. **Black hole shader** (`src/shaders/blackhole.frag.ts`): per-pixel ray tracing of light paths around a
-   non-spinning (Schwarzschild) black hole: shadow, gravitational lensing of the photo, and a thin accretion
-   disk with a blackbody temperature profile, Doppler beaming and gravitational redshift.
+   sizing (the shadow of 2.6 Rs covers the light), non-maximum suppression (max 8 holes), and a tint taken
+   from the light's colored glow (its core is usually clipped to white).
+   Live, the grid is read back asynchronously (PBO + fence), one frame behind, so the GPU never stalls.
+3. **Tracking** (`src/tracker.ts`, camera only): matches detections across frames, smooths position and size,
+   and grows holes in and shrinks them out instead of popping.
+4. **Black hole shader** (`src/shaders/`): ray tracing of light paths around a non-spinning (Schwarzschild)
+   black hole: shadow, gravitational lensing of the image, and a thin accretion disk with a blackbody
+   temperature profile, Doppler beaming and gravitational redshift.
+   - Photo mode traces every pixel exactly.
+   - Camera mode traces once into a lensing lookup table (4 half-float textures, rebuilt only when the
+     tilt changes) and just reads it each frame, which is fast enough for phones.
 
-The luminosity slider only re-runs steps 2–3; step 1 runs once per image.
+## Code map
+
+| File | Role |
+|---|---|
+| `src/main.ts` | UI, photo flow, camera render loop |
+| `src/renderer.ts` | WebGL context, frame upload, photo/live rendering |
+| `src/detect.ts` | Luminance analyzer (sync + async), blob detection |
+| `src/tracker.ts` | Hole tracking and smoothing |
+| `src/sources.ts` | Camera and demo-feed frame sources |
+| `src/gl/lut.ts` | Lensing lookup table |
+| `src/shaders/chunks.ts` | Shared GLSL: physics, disk shading, tone mapping |
+| `src/shaders/composite.frag.ts` | Final shader, traced or LUT variant |
 
 ## Roadmap
 
 - [x] Phase 1: web photo mode
-- [ ] Camera mode: `getUserMedia`, async readback, blob tracking + smoothing, precomputed lensing lookup tables for mobile
+- [x] Phase 2: camera mode (async detection, tracking, lensing lookup table)
 - [ ] Bloom and glow polish, high-quality export at full resolution
 - [ ] Capacitor shells for iOS and Android (exposure lock, save to gallery, share)
 - [ ] PWA (offline, installable)

@@ -1,8 +1,9 @@
 import { createProgram, createRenderTarget, drawFullscreen, type Program, type RenderTarget } from './gl/gl';
 import { LUMINANCE_FS } from './shaders/luminance.frag';
 
-/** Longest side of the detection grid, in cells. */
-const GRID_LONG_SIDE = 320;
+/** Longest side of the detection grid, in cells (photos: detail; live: speed). */
+export const PHOTO_GRID = 320;
+export const LIVE_GRID = 160;
 
 /** Small RGBA8 grid: rgb = brightest color in the cell, a = its luma. Rows are y-up. */
 export interface LuminanceGrid {
@@ -17,16 +18,76 @@ export interface LuminanceGrid {
 export class LuminanceAnalyzer {
   private program: Program;
   private target: RenderTarget | null = null;
+  // Async readback state (camera mode).
+  private pbo: WebGLBuffer | null = null;
+  private pboBytes = 0;
+  private fence: WebGLSync | null = null;
+  private pending: { w: number; h: number; scale: number } | null = null;
 
   constructor(private gl: WebGL2RenderingContext) {
     this.program = createProgram(gl, LUMINANCE_FS);
   }
 
-  analyze(image: WebGLTexture, srcW: number, srcH: number): LuminanceGrid {
+  /** Photo mode: render and read back synchronously (once per image). */
+  analyze(image: WebGLTexture, srcW: number, srcH: number, longSide = PHOTO_GRID): LuminanceGrid {
     const gl = this.gl;
-    const scale = Math.max(srcW, srcH) / GRID_LONG_SIDE;
-    const w = Math.max(1, Math.round(srcW / scale));
-    const h = Math.max(1, Math.round(srcH / scale));
+    const { w, h, scale } = this.renderGrid(image, srcW, srcH, longSide);
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { width: w, height: h, data, scale };
+  }
+
+  /**
+   * Camera mode: render the grid and start a non-blocking readback into a PBO.
+   * Returns false if the previous readback hasn't finished yet (nothing is started).
+   */
+  begin(image: WebGLTexture, srcW: number, srcH: number, longSide = LIVE_GRID): boolean {
+    if (this.fence) return false;
+    const gl = this.gl;
+    const dims = this.renderGrid(image, srcW, srcH, longSide);
+    const bytes = dims.w * dims.h * 4;
+
+    if (!this.pbo) this.pbo = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    if (bytes !== this.pboBytes) {
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+      this.pboBytes = bytes;
+    }
+    gl.readPixels(0, 0, dims.w, dims.h, gl.RGBA, gl.UNSIGNED_BYTE, 0); // into the PBO
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    this.pending = dims;
+    return true;
+  }
+
+  /** Camera mode: returns the grid once the GPU has finished, otherwise null. Never blocks. */
+  poll(): LuminanceGrid | null {
+    if (!this.fence || !this.pending) return null;
+    const gl = this.gl;
+    const status = gl.clientWaitSync(this.fence, 0, 0);
+    if (status === gl.TIMEOUT_EXPIRED) return null;
+    gl.deleteSync(this.fence);
+    this.fence = null;
+    if (status === gl.WAIT_FAILED) return null;
+
+    const { w, h, scale } = this.pending;
+    const data = new Uint8Array(w * h * 4);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return { width: w, height: h, data, scale };
+  }
+
+  /** Renders the luminance grid; leaves its framebuffer bound for reading. */
+  private renderGrid(image: WebGLTexture, srcW: number, srcH: number, longSide: number) {
+    const gl = this.gl;
+    const k = Math.max(srcW, srcH) / longSide;
+    const w = Math.max(1, Math.round(srcW / k));
+    const h = Math.max(1, Math.round(srcH / k));
 
     if (!this.target || this.target.width !== w || this.target.height !== h) {
       if (this.target) {
@@ -45,14 +106,7 @@ export class LuminanceAnalyzer {
     gl.uniform2f(this.program.uniform('u_srcSize'), srcW, srcH);
     gl.uniform2f(this.program.uniform('u_dstSize'), w, h);
     drawFullscreen(gl);
-
-    // A synchronous read is fine for photos (once per image). Camera mode will
-    // switch to an async PBO + fence readback to avoid stalling the pipeline.
-    const data = new Uint8Array(w * h * 4);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-    return { width: w, height: h, data, scale: srcW / w };
+    return { w, h, scale: srcW / w };
   }
 }
 
@@ -74,14 +128,18 @@ export interface DetectOptions {
   size: number;
   /** Maximum number of black holes to keep. */
   maxHoles: number;
+  /**
+   * Ignore blobs smaller than this many grid cells (noise, specular glints).
+   * The coarser live grid needs 1, or small lights fit in one cell and vanish;
+   * the live tracker's fade-in then filters one-frame glints instead.
+   */
+  minCells?: number;
 }
 
 /** Shadow radius of a Schwarzschild black hole in units of Rs: (3√3 / 2) ≈ 2.598. */
 export const SHADOW_RADIUS = 2.598;
 /** Hysteresis band: blobs grow into neighbors this much dimmer than the threshold. */
 const HYSTERESIS = 0.06;
-/** Ignore blobs smaller than this many grid cells (noise, specular glints). */
-const MIN_CELLS = 2;
 
 /**
  * Finds bright blobs in the grid and turns them into black holes.
@@ -99,14 +157,21 @@ export function detectBlackHoles(
   const visited = new Uint8Array(w * h);
   const stack = new Int32Array(w * h);
 
-  interface RawBlob { cells: number; sx: number; sy: number; sw: number; r: number; g: number; b: number; peak: number }
+  interface RawBlob {
+    cells: number; sx: number; sy: number; sw: number; peak: number;
+    x0: number; y0: number; x1: number; y1: number;   // bounding box in cells
+    tint: [number, number, number];
+  }
   const blobs: RawBlob[] = [];
 
   for (let start = 0; start < w * h; start++) {
     // Only seed from cells above the *high* threshold.
     if (visited[start] || data[start * 4 + 3] < hi) continue;
 
-    const blob: RawBlob = { cells: 0, sx: 0, sy: 0, sw: 0, r: 0, g: 0, b: 0, peak: 0 };
+    const blob: RawBlob = {
+      cells: 0, sx: 0, sy: 0, sw: 0, peak: 0,
+      x0: w, y0: h, x1: 0, y1: 0, tint: [1, 1, 1],
+    };
     let sp = 0;
     stack[sp++] = start;
     visited[start] = 1;
@@ -123,10 +188,11 @@ export function detectBlackHoles(
       blob.sx += (x + 0.5) * weight;
       blob.sy += (y + 0.5) * weight;
       blob.sw += weight;
-      blob.r += data[o];
-      blob.g += data[o + 1];
-      blob.b += data[o + 2];
       if (luma > blob.peak) blob.peak = luma;
+      blob.x0 = Math.min(blob.x0, x);
+      blob.x1 = Math.max(blob.x1, x);
+      blob.y0 = Math.min(blob.y0, y);
+      blob.y1 = Math.max(blob.y1, y);
 
       // ...but let the blob grow into neighbors above the *low* threshold.
       for (let dy = -1; dy <= 1; dy++) {
@@ -144,7 +210,10 @@ export function detectBlackHoles(
       }
     }
 
-    if (blob.cells >= MIN_CELLS) blobs.push(blob);
+    if (blob.cells >= (opts.minCells ?? 2)) {
+      blob.tint = glowTint(grid, visited, blob, lo);
+      blobs.push(blob);
+    }
   }
 
   // Convert blobs to black holes in image pixel coordinates.
@@ -162,7 +231,7 @@ export function detectBlackHoles(
       x: (b.sx / b.sw) * scale,
       y: (b.sy / b.sw) * scale,
       rs,
-      tint: [b.r / b.cells / 255, b.g / b.cells / 255, b.b / b.cells / 255],
+      tint: b.tint,
       peak: b.peak / 255,
     };
   });
@@ -178,6 +247,43 @@ export function detectBlackHoles(
     if (kept.length >= opts.maxHoles) break;
   }
   return kept;
+}
+
+/**
+ * The color of a light source. Its core is usually clipped to pure white, so
+ * the hue lives in the glow around it: average a ring of cells around the
+ * blob, weighted by saturation² x brightness² so colored glow dominates and
+ * dark or gray background barely counts. Returns white if there's no clear hue.
+ */
+function glowTint(
+  grid: LuminanceGrid,
+  visited: Uint8Array,
+  blob: { x0: number; y0: number; x1: number; y1: number; cells: number },
+  lo: number,
+): [number, number, number] {
+  const { width: w, height: h, data } = grid;
+  const pad = Math.ceil(Math.sqrt(blob.cells)) + 2;
+  let r = 0, g = 0, b = 0, sum = 0;
+  for (let y = Math.max(0, blob.y0 - pad); y <= Math.min(h - 1, blob.y1 + pad); y++) {
+    for (let x = Math.max(0, blob.x0 - pad); x <= Math.min(w - 1, blob.x1 + pad); x++) {
+      const i = y * w + x;
+      const o = i * 4;
+      if (visited[i] || data[o + 3] >= lo) continue;   // skip cores (this or other blobs)
+      const cr = data[o], cg = data[o + 1], cb = data[o + 2];
+      const max = Math.max(cr, cg, cb);
+      if (max < 24) continue;
+      const sat = (max - Math.min(cr, cg, cb)) / max;
+      const l = data[o + 3] / 255;
+      const weight = sat * sat * l * l;   // bright, saturated glow >> dim tinted sky
+      r += (cr / max) * weight;
+      g += (cg / max) * weight;
+      b += (cb / max) * weight;
+      sum += weight;
+    }
+  }
+  if (sum < 0.05) return [1, 1, 1];
+  const m = Math.max(r, g, b);
+  return [r / m, g / m, b / m];
 }
 
 function clamp(v: number, lo: number, hi: number): number {

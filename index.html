@@ -10,16 +10,14 @@
     <header class="topbar">
       <h1 class="logo"><span class="logo-mark" aria-hidden="true"></span>Black Halo</h1>
       <nav class="modes" role="tablist" aria-label="Mode">
-        <button role="tab" aria-selected="true" class="mode active" data-mode="photo">Photo</button>
-        <button role="tab" aria-selected="false" class="mode" data-mode="camera" disabled title="Coming in the next step">
-          Camera <small>soon</small>
-        </button>
+        <button role="tab" aria-selected="true" class="mode active" data-tab="photo">Photo</button>
+        <button role="tab" aria-selected="false" class="mode" data-tab="camera">Camera</button>
       </nav>
     </header>
 
     <main class="layout">
       <section class="stage" id="stage">
-        <div class="empty" id="empty">
+        <div class="empty" id="emptyPhoto" data-mode="photo">
           <p>Drop a photo with lights in it</p>
           <div class="row">
             <label class="btn primary">
@@ -27,6 +25,13 @@
               <input id="file" type="file" accept="image/*" hidden />
             </label>
             <button class="btn" id="demo">Try demo scene</button>
+          </div>
+        </div>
+        <div class="empty" id="emptyCamera" data-mode="camera" hidden>
+          <p>Point your camera at lights</p>
+          <div class="row">
+            <button class="btn primary" id="startCamera">Start camera</button>
+            <button class="btn" id="demoFeed">Try demo feed</button>
           </div>
         </div>
         <div class="frame" id="frame" hidden>
@@ -65,12 +70,17 @@
 
         <p class="status" id="status">No photo loaded.</p>
 
-        <div class="row">
+        <div class="row" data-mode="photo">
           <label class="btn">
             Open…
             <input id="file2" type="file" accept="image/*" hidden />
           </label>
           <button class="btn primary" id="save" disabled>Save image</button>
+        </div>
+        <div class="row" data-mode="camera" hidden>
+          <button class="btn" id="flip" disabled>Flip</button>
+          <button class="btn" id="stopCamera" disabled>Stop</button>
+          <button class="btn primary" id="capture" disabled>Capture</button>
         </div>
       </aside>
     </main>

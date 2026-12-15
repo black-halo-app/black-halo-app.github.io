@@ -1,19 +1,27 @@
 import './style.css';
 import { BlackHoleRenderer, loadPhoto, type RenderParams } from './renderer';
-import { detectBlackHoles, SHADOW_RADIUS, type BlackHole } from './detect';
-import { MAX_HOLES } from './shaders/blackhole.frag';
+import { detectBlackHoles, SHADOW_RADIUS, type BlackHole, type DetectOptions } from './detect';
+import { MAX_HOLES } from './shaders/chunks';
 import { createDemoScene } from './demo';
+import { HoleTracker } from './tracker';
+import { CameraSource, DemoFeed, type Facing, type FrameSource } from './sources';
+
+type Mode = 'photo' | 'camera';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const canvas = $<HTMLCanvasElement>('canvas');
 const overlay = $<HTMLCanvasElement>('overlay');
 const frame = $<HTMLDivElement>('frame');
-const empty = $<HTMLDivElement>('empty');
 const stage = $<HTMLElement>('stage');
 const status = $<HTMLParagraphElement>('status');
-const saveBtn = $<HTMLButtonElement>('save');
 const showMask = $<HTMLInputElement>('showMask');
+const buttons = {
+  save: $<HTMLButtonElement>('save'),
+  flip: $<HTMLButtonElement>('flip'),
+  stop: $<HTMLButtonElement>('stopCamera'),
+  capture: $<HTMLButtonElement>('capture'),
+};
 
 const sliders = {
   threshold: { el: $<HTMLInputElement>('threshold'), fmt: (v: number) => `${Math.round(v * 100)}%` },
@@ -34,59 +42,204 @@ try {
   throw err;
 }
 
+let mode: Mode = 'photo';
 let holes: BlackHole[] = [];
+let photoSource: HTMLCanvasElement | null = null;
+
+const detectOptions = (): DetectOptions => ({
+  threshold: value('threshold'),
+  size: value('size'),
+  maxHoles: MAX_HOLES,
+});
+
+const renderParams = (time: number): RenderParams => ({
+  tiltDeg: value('tilt'),
+  doppler: value('doppler'),
+  tintAmount: value('tint'),
+  diskBrightness: value('brightness'),
+  time,
+});
+
+// ---- photo mode -----------------------------------------------------------
+
 let pending = false;
 
-/** Coalesce UI changes into one render per animation frame. */
+/** Coalesce slider changes into one render per animation frame. */
 function scheduleUpdate(): void {
-  if (pending) return;
-  pending = true;
-  requestAnimationFrame(() => {
-    pending = false;
-    update();
-  });
-}
-
-function update(): void {
   for (const k of Object.keys(sliders) as SliderKey[]) {
     const out = document.getElementById(`${k}Out`);
     if (out) out.textContent = sliders[k].fmt(value(k));
   }
-  if (!renderer.grid) return;
-
-  const t0 = performance.now();
-  holes = detectBlackHoles(renderer.grid, renderer.width, renderer.height, {
-    threshold: value('threshold'),
-    size: value('size'),
-    maxHoles: MAX_HOLES,
+  // Camera mode reads the sliders every frame anyway.
+  if (mode !== 'photo' || pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    renderPhoto();
   });
-  const params: RenderParams = {
-    tiltDeg: value('tilt'),
-    doppler: value('doppler'),
-    tintAmount: value('tint'),
-    diskBrightness: value('brightness'),
-    time: 0,
-  };
-  renderer.render(holes, params);
+}
+
+function renderPhoto(): void {
+  if (!renderer.grid || !photoSource) return;
+  const t0 = performance.now();
+  holes = detectBlackHoles(renderer.grid, renderer.width, renderer.height, detectOptions());
+  renderer.render(holes, renderParams(0), 'photo');
   renderer.gl.finish();
   const ms = performance.now() - t0;
-
   drawOverlay();
-  const n = holes.length;
-  status.classList.remove('error');
-  status.textContent =
-    `${n} light source${n === 1 ? '' : 's'} → black hole${n === 1 ? '' : 's'} · ` +
-    `${renderer.width}×${renderer.height} · ${ms.toFixed(0)} ms`;
+  setStatus(`${plural(holes.length)} · ${renderer.width}×${renderer.height} · ${ms.toFixed(0)} ms`);
+}
+
+function setPhoto(source: HTMLCanvasElement): void {
+  photoSource = source;
+  try {
+    renderer.setImage(source);
+  } catch (err) {
+    showError(err);
+    return;
+  }
+  showFrame(true);
+  buttons.save.disabled = false;
+  scheduleUpdate();
+}
+
+async function openFile(file: File | undefined): Promise<void> {
+  if (!file || !file.type.startsWith('image/')) return;
+  if (mode !== 'photo') setMode('photo');
+  setStatus('Loading…');
+  try {
+    setPhoto(await loadPhoto(file, renderer.maxImageSide));
+  } catch (err) {
+    showError(err);
+  }
+}
+
+// ---- camera mode ----------------------------------------------------------
+
+const tracker = new HoleTracker();
+let live: FrameSource | null = null;
+let liveRaf = 0;
+let lastFrame = 0;
+let fpsFrames = 0;
+let fpsSince = 0;
+
+async function startLive(open: () => Promise<FrameSource>): Promise<void> {
+  stopLive();
+  setStatus('Starting…');
+  let source: FrameSource;
+  try {
+    source = await open();
+  } catch (err) {
+    const denied = err instanceof DOMException && err.name === 'NotAllowedError';
+    showError(denied ? new Error('Camera permission was denied.') : err);
+    return;
+  }
+  if (mode !== 'camera') {
+    source.stop();
+    return;
+  }
+  live = source;
+  tracker.reset();
+  frame.classList.toggle('mirrored', source.mirrored);
+  showFrame(true);
+  buttons.flip.disabled = !(source instanceof CameraSource);
+  buttons.stop.disabled = false;
+  buttons.capture.disabled = false;
+  lastFrame = fpsSince = performance.now();
+  fpsFrames = 0;
+  liveRaf = requestAnimationFrame(liveLoop);
+}
+
+function stopLive(): void {
+  cancelAnimationFrame(liveRaf);
+  live?.stop();
+  live = null;
+  frame.classList.remove('mirrored');
+  buttons.flip.disabled = buttons.stop.disabled = buttons.capture.disabled = true;
+}
+
+function liveLoop(now: number): void {
+  liveRaf = requestAnimationFrame(liveLoop);
+  const src = live;
+  if (!src) return;
+  src.tick?.(now);
+  if (!src.ready) return;
+
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  renderer.setFrame(src.element, src.width, src.height);
+  // Detection runs one frame behind: read last frame's grid, then start this frame's.
+  const grid = renderer.pollDetection();
+  if (grid) {
+    const opts = { ...detectOptions(), minCells: 1 };
+    tracker.update(detectBlackHoles(grid, renderer.width, renderer.height, opts));
+  }
+  renderer.requestDetection();
+
+  holes = tracker.step(dt, MAX_HOLES);
+  renderer.render(holes, renderParams((now / 1000) * 0.8), 'live');
+  if (showMask.checked) drawOverlay();
+
+  fpsFrames++;
+  if (now - fpsSince > 500) {
+    const fps = (fpsFrames * 1000) / (now - fpsSince);
+    fpsFrames = 0;
+    fpsSince = now;
+    const engine = renderer.usesLut ? 'LUT' : 'trace';
+    setStatus(`${plural(holes.length)} · ${renderer.width}×${renderer.height} · ${fps.toFixed(0)} fps · ${engine}`);
+  }
+}
+
+function currentFacing(): Facing {
+  return live instanceof CameraSource ? live.facing : 'environment';
+}
+
+// ---- shared ---------------------------------------------------------------
+
+function setMode(next: Mode): void {
+  if (next === mode) return;
+  mode = next;
+  document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => {
+    const active = tab.dataset.tab === mode;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll<HTMLElement>('.panel [data-mode]').forEach((el) => {
+    el.hidden = el.dataset.mode !== mode;
+  });
+
+  holes = [];
+  if (mode === 'photo') {
+    stopLive();
+    if (photoSource) setPhoto(photoSource);
+    else {
+      showFrame(false);
+      setStatus('No photo loaded.');
+    }
+  } else {
+    showFrame(false);
+    setStatus('Camera is off.');
+  }
+}
+
+function showFrame(visible: boolean): void {
+  frame.hidden = !visible;
+  $('emptyPhoto').hidden = visible || mode !== 'photo';
+  $('emptyCamera').hidden = visible || mode !== 'camera';
+  if (!visible) overlay.hidden = true;
 }
 
 /** Debug view: grid cells above threshold (magenta) and each hole's shadow radius. */
 function drawOverlay(): void {
-  overlay.hidden = !showMask.checked;
-  if (!showMask.checked || !renderer.grid) return;
+  overlay.hidden = !showMask.checked || frame.hidden;
+  if (overlay.hidden || !renderer.grid) return;
 
   const { width: gw, height: gh, data } = renderer.grid;
-  overlay.width = renderer.width;
-  overlay.height = renderer.height;
+  if (overlay.width !== renderer.width || overlay.height !== renderer.height) {
+    overlay.width = renderer.width;
+    overlay.height = renderer.height;
+  }
   const ctx = overlay.getContext('2d')!;
   ctx.clearRect(0, 0, overlay.width, overlay.height);
 
@@ -96,13 +249,11 @@ function drawOverlay(): void {
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
       const src = (y * gw + x) * 4;
+      if (data[src + 3] < hi) continue;
       const dst = ((gh - 1 - y) * gw + x) * 4;
-      if (data[src + 3] >= hi) {
-        mask.data[dst] = 255;
-        mask.data[dst + 1] = 0;
-        mask.data[dst + 2] = 200;
-        mask.data[dst + 3] = 140;
-      }
+      mask.data[dst] = 255;
+      mask.data[dst + 2] = 200;
+      mask.data[dst + 3] = 140;
     }
   }
   const tmp = document.createElement('canvas');
@@ -115,34 +266,30 @@ function drawOverlay(): void {
   ctx.lineWidth = Math.max(2, renderer.width / 600);
   ctx.strokeStyle = '#3cf0ff';
   for (const h of holes) {
-    const y = renderer.height - h.y;
     ctx.beginPath();
-    ctx.arc(h.x, y, h.rs * SHADOW_RADIUS, 0, Math.PI * 2);
+    ctx.arc(h.x, renderer.height - h.y, h.rs * SHADOW_RADIUS, 0, Math.PI * 2);
     ctx.stroke();
   }
 }
 
-function setSource(source: HTMLCanvasElement): void {
-  try {
-    renderer.setImage(source);
-  } catch (err) {
-    showError(err);
-    return;
-  }
-  empty.hidden = true;
-  frame.hidden = false;
-  saveBtn.disabled = false;
-  scheduleUpdate();
+function saveCanvas(): void {
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `black-halo-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, 'image/png');
 }
 
-async function openFile(file: File | undefined): Promise<void> {
-  if (!file || !file.type.startsWith('image/')) return;
-  status.textContent = 'Loading…';
-  try {
-    setSource(await loadPhoto(file, renderer.maxImageSide));
-  } catch (err) {
-    showError(err);
-  }
+function plural(n: number): string {
+  return `${n} black hole${n === 1 ? '' : 's'}`;
+}
+
+function setStatus(text: string): void {
+  status.classList.remove('error');
+  status.textContent = text;
 }
 
 function showError(err: unknown): void {
@@ -152,8 +299,13 @@ function showError(err: unknown): void {
 }
 
 // ---- wiring -------------------------------------------------------------
+
 for (const { el } of Object.values(sliders)) el.addEventListener('input', scheduleUpdate);
 showMask.addEventListener('change', drawOverlay);
+
+document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => setMode(tab.dataset.tab as Mode));
+});
 
 for (const id of ['file', 'file2']) {
   const input = $<HTMLInputElement>(id);
@@ -163,7 +315,20 @@ for (const id of ['file', 'file2']) {
   });
 }
 
-$('demo').addEventListener('click', () => setSource(createDemoScene()));
+$('demo').addEventListener('click', () => setPhoto(createDemoScene()));
+$('startCamera').addEventListener('click', () => void startLive(() => CameraSource.open('environment')));
+$('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed()));
+buttons.flip.addEventListener('click', () => {
+  const next: Facing = currentFacing() === 'environment' ? 'user' : 'environment';
+  void startLive(() => CameraSource.open(next));
+});
+buttons.stop.addEventListener('click', () => {
+  stopLive();
+  showFrame(false);
+  setStatus('Camera is off.');
+});
+buttons.save.addEventListener('click', saveCanvas);
+buttons.capture.addEventListener('click', saveCanvas);
 
 stage.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -176,20 +341,10 @@ stage.addEventListener('drop', (e) => {
   void openFile(e.dataTransfer?.files[0]);
 });
 
-saveBtn.addEventListener('click', () => {
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'black-halo.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, 'image/png');
-});
-
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
+  stopLive();
   showError(new Error('The GPU context was lost. Reload the page to continue.'));
 });
 
-update();
+scheduleUpdate();
