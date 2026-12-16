@@ -5,6 +5,8 @@ Everything runs on the device: no server, no ML model.
 
 **Try it live: https://black-halo-app.github.io/** (camera mode works on phones too).
 Every push to `main` redeploys it via GitHub Actions (`.github/workflows/deploy.yml`).
+It's also a PWA: install it from the browser (Chrome: install icon in the address bar; iPhone:
+Share → Add to Home Screen) and it works offline.
 
 ## Run
 
@@ -32,7 +34,7 @@ The `ios/` and `android/` folders are [Capacitor](https://capacitorjs.com) proje
 
 | | Needs |
 |---|---|
-| iOS | Xcode (from the Mac App Store). Uses Swift Package Manager, so no CocoaPods. A free Apple ID is enough to run on your own iPhone. |
+| iOS | Xcode (from the Mac App Store). Uses Swift Package Manager, so no CocoaPods. A free Apple ID is enough to run on your own iPhone. If `xcodebuild` says the developer directory is the command line tools, run `sudo xcode-select -s /Applications/Xcode.app`. |
 | Android | Android Studio (bundles the SDK and Java). |
 
 ```bash
@@ -51,6 +53,32 @@ Native specifics:
   iOS WebKit doesn't expose camera exposure to web content, so on iPhone it needs a native camera plugin later.
 - **App ID:** `app.blackhalo` in `capacitor.config.ts` is a placeholder; change it to a reverse domain you own
   before publishing.
+- **Simulator:** the iOS Simulator has no camera; use **Try demo feed** there, and a real iPhone for the camera.
+
+## Icons and splash screens
+
+The icon is a real render, not an illustration: `tools/brand.html` draws one black hole with the app's own
+shader over a starfield, and
+
+```bash
+npm run brand    # needs Google Chrome
+```
+
+screenshots it in headless Chrome into `assets/` (1024 px icon, 2732 px splash), writes the web icons into
+`public/icons/`, and runs `capacitor-assets generate` to cut every iOS and Android size. Tweak the look in
+`tools/brand.ts` (`PARAMS`, `RS_FRACTION`), preview it at `/tools/brand.html?kind=icon` under `npm run dev`.
+
+## PWA
+
+- `public/manifest.webmanifest`: name, colors, icons (including a maskable one for Android's circle crop).
+- `src/pwa/sw.template.js`: the service worker. After each build a small plugin in `vite.config.ts` writes
+  `dist/sw.js` with the list of every built file and a version hashed from their contents, so the whole app is
+  cached on the first visit and each deploy replaces the cache. The page is fetched network-first (new deploys
+  show up when online), everything else cache-first (hashed file names never change content).
+- The worker is registered only in production web builds (`src/main.ts`): not under `npm run dev`, and not in
+  the native shells, which bundle the files anyway.
+- `npm run build && npm run preview` serves the production build locally to test it; stop the server and
+  reload, and the app still loads.
 
 ## How it works
 
@@ -90,6 +118,8 @@ Native specifics:
 | `src/gl/postfx.ts` | Scene targets, bloom pyramid, final pass |
 | `src/shaders/chunks.ts` | Shared GLSL: physics, disk shading, tone mapping |
 | `src/shaders/composite.frag.ts` | Final shader, traced or LUT variant |
+| `src/pwa/sw.template.js` | Service worker (offline cache) |
+| `tools/brand.ts`, `scripts/brand.mjs` | Icon and splash rendering |
 
 ## Roadmap
 
@@ -97,6 +127,8 @@ Native specifics:
 - [x] Phase 2: camera mode (async detection, tracking, lensing lookup table)
 - [x] Phase 3: bloom, full-resolution tiled export, high-quality camera capture
 - [x] Phase 4: Capacitor shells for iOS and Android (permissions, native share/save, exposure on Android)
-- [ ] App icons and splash screens
-- [ ] Native camera plugin for iOS exposure control
-- [ ] PWA (offline, installable)
+- [x] App icons and splash screens (rendered by the app's own shader)
+- [x] PWA (offline, installable)
+- [ ] Native camera plugin for iOS exposure control. Open question: iOS's web engine owns the camera feed in
+  its own process, so native exposure settings likely won't reach it; needs testing on a real iPhone. If
+  WebKit adds `exposureCompensation` to camera tracks, the existing slider appears on iOS without changes.

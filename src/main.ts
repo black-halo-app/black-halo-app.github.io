@@ -410,6 +410,18 @@ function showError(err: unknown): void {
 // ---- app lifecycle --------------------------------------------------------
 
 if (isNative) document.documentElement.classList.add('native', platform);
+// Installed to the home screen (PWA) counts as an app too: same touch behavior.
+if (isNative || matchMedia('(display-mode: standalone)').matches) {
+  document.documentElement.classList.add('app');
+}
+
+// PWA: cache the whole app for offline use. Production web builds only: in dev
+// a worker would serve stale files, and the native shells bundle the files already.
+if ('serviceWorker' in navigator && import.meta.env.PROD && !isNative) {
+  addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker failed:', err));
+  });
+}
 
 /**
  * Release the camera while the app/tab is in the background (iOS cuts it off

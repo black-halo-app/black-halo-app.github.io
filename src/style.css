@@ -23,9 +23,9 @@ html, body {
 
 body { display: flex; flex-direction: column; }
 
-/* Native app (Capacitor): behave like an app, not a web page. */
-html.native,
-html.native body {
+/* Native app (Capacitor) or installed PWA: behave like an app, not a web page. */
+html.app,
+html.app body {
   overscroll-behavior: none;           /* no rubber-band scrolling of the whole page */
   -webkit-user-select: none;
   user-select: none;                   /* no text selection when long-pressing buttons */
