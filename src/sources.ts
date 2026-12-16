@@ -118,8 +118,9 @@ export class DemoFeed implements FrameSource {
   private draw: (timeMs: number) => void;
   readonly element: HTMLCanvasElement;
 
-  constructor() {
-    const { canvas, draw } = createDemoFeedCanvas(1280, 720);
+  /** Portrait on a phone held upright, like a real camera's frames. */
+  constructor(portrait = false) {
+    const { canvas, draw } = portrait ? createDemoFeedCanvas(720, 1280) : createDemoFeedCanvas(1280, 720);
     this.element = canvas;
     this.draw = draw;
   }

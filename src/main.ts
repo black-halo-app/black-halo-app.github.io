@@ -15,13 +15,16 @@ const canvas = $<HTMLCanvasElement>('canvas');
 const overlay = $<HTMLCanvasElement>('overlay');
 const frame = $<HTMLDivElement>('frame');
 const stage = $<HTMLElement>('stage');
-const status = $<HTMLParagraphElement>('status');
-const showMask = $<HTMLInputElement>('showMask');
+const app = $<HTMLElement>('app');
+const countEl = $<HTMLParagraphElement>('count');
+const toastEl = $<HTMLParagraphElement>('toast');
+const sheet = $<HTMLDivElement>('sheet');
+const showMask = $<HTMLButtonElement>('showMask');
 const buttons = {
   save: $<HTMLButtonElement>('save'),
   flip: $<HTMLButtonElement>('flip'),
-  stop: $<HTMLButtonElement>('stopCamera'),
   capture: $<HTMLButtonElement>('capture'),
+  compare: $<HTMLButtonElement>('compare'),
 };
 
 const sliders = {
@@ -53,7 +56,11 @@ if (!renderer.hasBloom) {
   sliders.glow.el.title = 'Glow needs float render targets, which this GPU lacks.';
 }
 
-let mode: Mode = 'photo';
+/** Camera first, like a camera app. */
+let mode: Mode = 'camera';
+let maskOn = false;
+/** Photo mode: pressing "compare" shows the original picture. */
+let comparing = false;
 let holes: BlackHole[] = [];
 let photoSource: HTMLCanvasElement | null = null;
 /** The original file, re-decoded at full resolution on export (null for the demo scene). */
@@ -86,6 +93,7 @@ function scheduleUpdate(): void {
   for (const k of Object.keys(sliders) as SliderKey[]) {
     const out = document.getElementById(`${k}Out`);
     if (out) out.textContent = sliders[k].fmt(value(k));
+    paintSlider(sliders[k].el);
   }
   // Camera mode reads the sliders every frame anyway.
   if (mode !== 'photo' || pending) return;
@@ -104,11 +112,11 @@ function renderPhoto(): void {
   if (!renderer.grid || !photoSource) return;
   const t0 = performance.now();
   holes = detectBlackHoles(renderer.grid, renderer.width, renderer.height, detectOptions());
-  renderer.render(holes, renderParams(0), 'photo');
+  renderer.render(comparing ? [] : holes, renderParams(0), 'photo');
   renderer.gl.finish();
-  const ms = performance.now() - t0;
+  app.dataset.renderMs = (performance.now() - t0).toFixed(0); // for debugging
   drawOverlay();
-  setStatus(`${plural(holes.length)} · ${renderer.width}×${renderer.height} · ${ms.toFixed(0)} ms`);
+  setCount(holes.length);
 }
 
 function setPhoto(source: HTMLCanvasElement): void {
@@ -120,20 +128,38 @@ function setPhoto(source: HTMLCanvasElement): void {
     return;
   }
   showFrame(true);
-  buttons.save.disabled = false;
+  buttons.save.disabled = buttons.compare.disabled = false;
   scheduleUpdate();
 }
 
+/** Opens a photo in the photo view. If it can't be read, you stay in the camera. */
 async function openFile(file: File | undefined): Promise<void> {
   if (!file || !file.type.startsWith('image/')) return;
-  if (mode !== 'photo') setMode('photo');
-  setStatus('Loading…');
+  toast('Opening…', 0);
   try {
-    setPhoto(await loadPhoto(file, renderer.maxImageSide));
-    photoFile = file;
+    const source = await loadPhoto(file, renderer.maxImageSide);
+    hideToast();
+    openPhoto(source, file);
   } catch (err) {
     showError(err);
   }
+}
+
+/** Photo view: stops the live picture (remembering it) and shows the photo. */
+function openPhoto(source: HTMLCanvasElement, file: File | null): void {
+  photoFile = file;
+  photoSource = source;
+  setMode('photo');
+}
+
+/** Back to the camera: drops the photo and restarts whatever was running before. */
+function closePhoto(): void {
+  if (mode !== 'photo' || exporting) return;
+  photoSource = null;
+  photoFile = null;
+  comparing = false;
+  setMode('camera');
+  if (resumeLive) void startLive(resumeLive);
 }
 
 /** Saves the photo at full resolution (tiled, exact ray tracing), matching the preview. */
@@ -146,17 +172,17 @@ async function exportPhoto(): Promise<void> {
   try {
     let out: HTMLCanvasElement = canvas;
     if (photoFile) {
-      setStatus('Exporting… decoding photo');
+      toast('Saving full size…', 0);
       const maxSide = Math.min(renderer.maxTextureSize, EXPORT_MAX_SIDE);
       const full = await loadPhoto(photoFile, maxSide, EXPORT_MAX_PIXELS);
       if (full.width > renderer.width) {
         out = await renderer.renderFullResolution(full, holes, renderParams(0), (f) =>
-          setStatus(`Exporting… ${Math.round(f * 100)}%`),
+          toast(`Saving full size… ${Math.round(f * 100)}%`, 0),
         );
       }
     }
     const result = await saveImage(out);
-    setStatus(`${SAVE_MESSAGES[result]} ${out.width}×${out.height} · ${plural(holes.length)}`);
+    toast(SAVE_MESSAGES[result](out));
   } catch (err) {
     showError(err);
   } finally {
@@ -178,18 +204,23 @@ let liveRaf = 0;
 let lastFrame = 0;
 let fpsFrames = 0;
 let fpsSince = 0;
+let lastCount = -1;
 /** Disk rotation phase of the last live frame (so captures match what was on screen). */
 let liveTime = 0;
 
+/** What the camera view was showing when a photo was opened, to bring back on close. */
+let resumeLive: (() => Promise<FrameSource>) | null = null;
+let currentOpen: (() => Promise<FrameSource>) | null = null;
+
 async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   stopLive();
-  setStatus('Starting…');
+  currentOpen = open;
   let source: FrameSource;
   try {
     source = await open();
   } catch (err) {
     const denied = err instanceof DOMException && err.name === 'NotAllowedError';
-    showError(denied ? new Error('Camera permission was denied.') : err);
+    showError(denied ? new Error('Camera access is off. Allow it in your settings, then try again.') : err);
     return;
   }
   if (mode !== 'camera') {
@@ -201,11 +232,11 @@ async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   frame.classList.toggle('mirrored', source.mirrored);
   showFrame(true);
   buttons.flip.disabled = !(source instanceof CameraSource);
-  buttons.stop.disabled = false;
   buttons.capture.disabled = false;
   configureExposure(source);
   lastFrame = fpsSince = performance.now();
   fpsFrames = 0;
+  lastCount = -1;
   liveRaf = requestAnimationFrame(liveLoop);
 }
 
@@ -214,24 +245,26 @@ function stopLive(): void {
   live?.stop();
   live = null;
   frame.classList.remove('mirrored');
-  buttons.flip.disabled = buttons.stop.disabled = buttons.capture.disabled = true;
-  exposureControl.hidden = true;
+  buttons.flip.disabled = buttons.capture.disabled = true;
+  exposureChip.hidden = true;
+  if (openKey === 'exposure') closeAdjust();
 }
 
-const exposureControl = $<HTMLDivElement>('exposureControl');
+const exposureChip = $<HTMLButtonElement>('exposureChip');
 const exposureSlider = $<HTMLInputElement>('exposure');
 const exposureOut = $<HTMLOutputElement>('exposureOut');
 
 /** Shows the exposure slider only if this camera supports exposure compensation. */
 function configureExposure(source: FrameSource): void {
   const range = source instanceof CameraSource ? source.exposure : null;
-  exposureControl.hidden = !range;
+  exposureChip.hidden = !range;
   if (!range) return;
   exposureSlider.min = String(range.min);
   exposureSlider.max = String(range.max);
   exposureSlider.step = String(range.step);
-  exposureSlider.value = String(range.value);
+  exposureSlider.value = exposureSlider.defaultValue = String(range.value);
   exposureOut.textContent = formatEv(range.value);
+  paintSlider(exposureSlider);
 }
 
 function formatEv(ev: number): string {
@@ -260,15 +293,20 @@ function liveLoop(now: number): void {
   holes = tracker.step(dt, MAX_HOLES);
   liveTime = (now / 1000) * 0.8;
   renderer.render(holes, renderParams(liveTime), 'live');
-  if (showMask.checked) drawOverlay();
+  if (maskOn) drawOverlay();
 
+  // The count changes only when a hole appears or fades out completely.
+  if (holes.length !== lastCount) {
+    lastCount = holes.length;
+    setCount(holes.length);
+  }
   fpsFrames++;
-  if (now - fpsSince > 500 && now > flashUntil) {
-    const fps = (fpsFrames * 1000) / (now - fpsSince);
+  if (now - fpsSince > 500) {
+    // Not shown: a camera app doesn't talk about frame rates. Kept for debugging.
+    app.dataset.fps = ((fpsFrames * 1000) / (now - fpsSince)).toFixed(0);
+    app.dataset.engine = renderer.usesLut ? 'lut' : 'trace';
     fpsFrames = 0;
     fpsSince = now;
-    const engine = renderer.usesLut ? 'LUT' : 'trace';
-    setStatus(`${plural(holes.length)} · ${renderer.width}×${renderer.height} · ${fps.toFixed(0)} fps · ${engine}`);
   }
 }
 
@@ -280,40 +318,36 @@ function currentFacing(): Facing {
 
 function setMode(next: Mode): void {
   if (next === mode) return;
+  if (next === 'photo') resumeLive = live ? currentOpen : null;
   mode = next;
-  document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => {
-    const active = tab.dataset.tab === mode;
-    tab.classList.toggle('active', active);
-    tab.setAttribute('aria-selected', String(active));
-  });
-  document.querySelectorAll<HTMLElement>('.panel [data-mode]').forEach((el) => {
+  app.dataset.mode = mode;
+  // Buttons that belong to one view (shutter/save, flip/compare, wordmark/close).
+  document.querySelectorAll<HTMLElement>('.controls [data-mode], .topbar [data-mode]').forEach((el) => {
     el.hidden = el.dataset.mode !== mode;
   });
 
   holes = [];
+  hideToast();
   if (mode === 'photo') {
     stopLive();
     if (photoSource) setPhoto(photoSource);
-    else {
-      showFrame(false);
-      setStatus('No photo loaded.');
-    }
   } else {
     showFrame(false);
-    setStatus('Camera is off.');
   }
 }
 
 function showFrame(visible: boolean): void {
   frame.hidden = !visible;
-  $('emptyPhoto').hidden = visible || mode !== 'photo';
-  $('emptyCamera').hidden = visible || mode !== 'camera';
-  if (!visible) overlay.hidden = true;
+  $('emptyCamera').hidden = visible;
+  if (!visible) {
+    overlay.hidden = true;
+    setCount(null);
+  }
 }
 
 /** Debug view: grid cells above threshold (magenta) and each hole's shadow radius. */
 function drawOverlay(): void {
-  overlay.hidden = !showMask.checked || frame.hidden;
+  overlay.hidden = !maskOn || frame.hidden;
   if (overlay.hidden || !renderer.grid) return;
 
   const { width: gw, height: gh, data } = renderer.grid;
@@ -368,43 +402,90 @@ async function saveImage(source: HTMLCanvasElement): Promise<SaveResult> {
   return saveOrShare(blob, `black-halo-${Date.now()}.jpg`);
 }
 
-const SAVE_MESSAGES: Record<SaveResult, string> = {
-  downloaded: 'Saved',
-  shared: 'Shared',
-  cancelled: 'Not saved',
+/** Same verb as the button that did it: Save image -> Saved. */
+const SAVE_MESSAGES: Record<SaveResult, (c: HTMLCanvasElement) => string> = {
+  downloaded: (c) => `Saved, ${c.width} × ${c.height}`,
+  shared: () => 'Shared',
+  cancelled: () => 'Not saved',
 };
 
 /** Camera capture: re-render this exact frame with full ray tracing, then save it. */
 function captureLive(): void {
   if (!live) return;
   renderer.render(holes, renderParams(liveTime), 'photo');
+  blink();
   saveImage(canvas)
     .then((result) => {
-      if (result !== 'cancelled') flashStatus(`${SAVE_MESSAGES[result]} ${canvas.width}×${canvas.height}`);
+      if (result !== 'cancelled') toast(SAVE_MESSAGES[result](canvas));
     })
     .catch(showError);
 }
 
-/** Shows a message briefly in camera mode, where the status line is refreshed every 500 ms. */
-let flashUntil = 0;
-function flashStatus(text: string): void {
-  setStatus(text);
-  flashUntil = performance.now() + 2000;
+/** A short white blink over the picture: the shot was taken. */
+function blink(): void {
+  const flash = $('flash');
+  flash.classList.remove('on');
+  void flash.offsetWidth; // restart the animation
+  flash.classList.add('on');
 }
 
-function plural(n: number): string {
-  return `${n} black hole${n === 1 ? '' : 's'}`;
+/** The corner count. null hides it (nothing on screen). */
+function setCount(n: number | null): void {
+  countEl.hidden = n === null;
+  countEl.classList.toggle('none', n === 0);
+  countEl.textContent = n === 0 ? 'No bright lights' : `${n} black hole${n === 1 ? '' : 's'}`;
+  for (const b of [buttons.capture, buttons.save]) b.classList.toggle('hot', !!n);
 }
 
-function setStatus(text: string): void {
-  status.classList.remove('error');
-  status.textContent = text;
+let toastTimer = 0;
+/** A short message under the top bar. ms = 0 keeps it until the next message. */
+function toast(text: string, ms = 2400, error = false): void {
+  clearTimeout(toastTimer);
+  toastEl.textContent = text;
+  toastEl.classList.toggle('error', error);
+  toastEl.hidden = false;
+  if (ms) toastTimer = window.setTimeout(hideToast, ms);
+}
+
+function hideToast(): void {
+  clearTimeout(toastTimer);
+  toastEl.hidden = true;
 }
 
 function showError(err: unknown): void {
-  status.classList.add('error');
-  status.textContent = err instanceof Error ? err.message : String(err);
+  toast(err instanceof Error ? err.message : String(err), 6000, true);
   console.error(err);
+}
+
+// ---- adjustments ------------------------------------------------------------
+
+type AdjustKey = SliderKey | 'exposure';
+let openKey: AdjustKey | null = null;
+
+/** Shows one setting's slider in the sheet; the same button again closes it. */
+function openAdjust(key: AdjustKey): void {
+  if (openKey === key) return closeAdjust();
+  openKey = key;
+  sheet.hidden = false;
+  sheet.querySelectorAll<HTMLElement>('.adjust').forEach((el) => (el.hidden = el.id !== `adj-${key}`));
+  document.querySelectorAll<HTMLButtonElement>('[data-adjust]').forEach((chip) => {
+    chip.setAttribute('aria-expanded', String(chip.dataset.adjust === key));
+  });
+}
+
+function closeAdjust(): void {
+  openKey = null;
+  sheet.hidden = true;
+  document.querySelectorAll('[data-adjust]').forEach((chip) => chip.setAttribute('aria-expanded', 'false'));
+}
+
+/** Ember fill up to the thumb, and a dot on the button when the value isn't the default. */
+function paintSlider(el: HTMLInputElement): void {
+  const min = parseFloat(el.min);
+  const max = parseFloat(el.max);
+  el.style.setProperty('--fill', `${((parseFloat(el.value) - min) / (max - min)) * 100}%`);
+  const chip = document.querySelector(`[data-adjust="${el.id}"]`);
+  chip?.classList.toggle('changed', el.value !== el.defaultValue);
 }
 
 // ---- app lifecycle --------------------------------------------------------
@@ -444,39 +525,70 @@ document.addEventListener('visibilitychange', () => {
 // ---- wiring -------------------------------------------------------------
 
 for (const { el } of Object.values(sliders)) el.addEventListener('input', scheduleUpdate);
-showMask.addEventListener('change', drawOverlay);
 exposureSlider.addEventListener('input', () => {
   const ev = parseFloat(exposureSlider.value);
   exposureOut.textContent = formatEv(ev);
+  paintSlider(exposureSlider);
   if (live instanceof CameraSource) live.setExposure(ev).catch((err) => console.warn('Exposure', err));
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => {
-  tab.addEventListener('click', () => setMode(tab.dataset.tab as Mode));
+document.querySelectorAll<HTMLButtonElement>('[data-adjust]').forEach((chip) => {
+  chip.addEventListener('click', () => openAdjust(chip.dataset.adjust as AdjustKey));
+});
+document.querySelectorAll<HTMLButtonElement>('[data-reset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = $<HTMLInputElement>(btn.dataset.reset!);
+    input.value = input.defaultValue;
+    input.dispatchEvent(new Event('input'));
+  });
+});
+// Tapping the picture or pressing Escape puts the sheet away.
+frame.addEventListener('click', closeAdjust);
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  // Escape steps back one level: first the sheet, then the photo.
+  if (openKey) closeAdjust();
+  else closePhoto();
+});
+$('closePhoto').addEventListener('click', closePhoto);
+
+showMask.addEventListener('click', () => {
+  maskOn = !maskOn;
+  showMask.setAttribute('aria-pressed', String(maskOn));
+  drawOverlay();
 });
 
-for (const id of ['file', 'file2']) {
-  const input = $<HTMLInputElement>(id);
-  input.addEventListener('change', () => {
-    void openFile(input.files?.[0]);
-    input.value = '';
-  });
+// Hold to see the original photo, let go to see the black holes again.
+const setComparing = (on: boolean) => {
+  if (comparing === on || mode !== 'photo') return;
+  comparing = on;
+  renderPhoto();
+};
+buttons.compare.addEventListener('pointerdown', () => setComparing(true));
+for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) {
+  buttons.compare.addEventListener(type, () => setComparing(false));
 }
+buttons.compare.addEventListener('keydown', (e) => {
+  if (e.key === ' ' || e.key === 'Enter') setComparing(true);
+});
+buttons.compare.addEventListener('keyup', () => setComparing(false));
 
+const fileInput = $<HTMLInputElement>('file');
+fileInput.addEventListener('change', () => {
+  void openFile(fileInput.files?.[0]);
+  fileInput.value = '';
+});
+
+/** Demos match the screen's shape, so they fill a phone in either orientation. */
+const portrait = () => stage.clientHeight > stage.clientWidth;
 $('demo').addEventListener('click', () => {
-  photoFile = null;
-  setPhoto(createDemoScene());
+  openPhoto(portrait() ? createDemoScene(1080, 1440) : createDemoScene(1600, 1067), null);
 });
 $('startCamera').addEventListener('click', () => void startLive(() => CameraSource.open('environment')));
-$('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed()));
+$('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed(portrait())));
 buttons.flip.addEventListener('click', () => {
   const next: Facing = currentFacing() === 'environment' ? 'user' : 'environment';
   void startLive(() => CameraSource.open(next));
-});
-buttons.stop.addEventListener('click', () => {
-  stopLive();
-  showFrame(false);
-  setStatus('Camera is off.');
 });
 buttons.save.addEventListener('click', () => void exportPhoto());
 buttons.capture.addEventListener('click', captureLive);
