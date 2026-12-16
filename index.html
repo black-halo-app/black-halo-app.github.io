@@ -54,9 +54,9 @@
             <div class="adjust-foot"><p>How far the glowing disk tips toward you.</p><button class="reset" data-reset="tilt">Reset</button></div>
           </div>
           <div class="adjust" id="adj-doppler" hidden>
-            <div class="adjust-head"><label for="doppler">Spin</label><output id="dopplerOut"></output></div>
+            <div class="adjust-head"><label for="doppler">Doppler effect</label><output id="dopplerOut"></output></div>
             <input id="doppler" type="range" min="0" max="1" step="0.01" value="0.5" />
-            <div class="adjust-foot"><p>The disk's side spinning toward you shines brighter.</p><button class="reset" data-reset="doppler">Reset</button></div>
+            <div class="adjust-foot"><p>The side of the disk moving toward you shines brighter and whiter.</p><button class="reset" data-reset="doppler">Reset</button></div>
           </div>
           <div class="adjust" id="adj-tint" hidden>
             <div class="adjust-head"><label for="tint">Light color</label><output id="tintOut"></output></div>
@@ -111,7 +111,7 @@
           </button>
           <button class="chip" data-adjust="doppler" aria-controls="adj-doppler" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12A7.5 7.5 0 1 1 15 5.1" /><path d="M14 2.6l1.8 2.6-2.6 1.8" /></svg>
-            <span>Spin</span>
+            <span>Doppler</span>
           </button>
           <button class="chip" data-adjust="tint" aria-controls="adj-tint" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" class="fill" /></svg>

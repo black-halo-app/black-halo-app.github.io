@@ -16,7 +16,7 @@ npm run dev
 ```
 
 Open the printed URL. It works like a phone's camera app: **Turn on camera**, or **Try the demo** for an
-animated night harbor without a camera. The buttons above the shutter (Threshold, Size, Tilt, Spin, Color, Disk,
+animated night harbor without a camera. The buttons above the shutter (Threshold, Size, Tilt, Doppler, Color, Disk,
 Glow, Exposure where supported, Detect) open one slider at a time.
 
 To use a photo instead, tap the gallery button left of the shutter or drop an image on the page. In the photo view the shutter saves the image and holding the half-circle button at the top right
