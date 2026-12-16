@@ -15,13 +15,13 @@ npm install
 npm run dev
 ```
 
-Open the printed URL. It works like a phone's camera app: **Turn on camera**, or **Watch the demo** for an
+Open the printed URL. It works like a phone's camera app: **Turn on camera**, or **Try the demo** for an
 animated night harbor without a camera. The buttons above the shutter (Threshold, Size, Tilt, Spin, Color, Disk,
 Glow, Exposure where supported, Detect) open one slider at a time.
 
-To use a photo instead, tap the gallery button left of the shutter, drop an image on the page, or **try the
-sample photo**. In the photo view the shutter saves the image, holding the half-circle button shows the original,
-and × (or Esc) goes back to the camera, which picks up where it left off.
+To use a photo instead, tap the gallery button left of the shutter or drop an image on the page. In the photo view the shutter saves the image and holding the half-circle button at the top right
+shows the original. The button right of the shutter switches cameras; in the photo view and the demo it becomes ×
+(or Esc), one step back: photo → camera, demo → start screen.
 
 ### On a phone
 
@@ -58,7 +58,7 @@ Native specifics:
   iOS WebKit doesn't expose camera exposure to web content, so on iPhone it needs a native camera plugin later.
 - **App ID:** `app.blackhalo` in `capacitor.config.ts` is a placeholder; change it to a reverse domain you own
   before publishing.
-- **Simulator:** the iOS Simulator has no camera; use **Watch the demo** there, and a real iPhone for the camera.
+- **Simulator:** the iOS Simulator has no camera; use **Try the demo** there, and a real iPhone for the camera.
 
 ## Icons and splash screens
 
@@ -118,7 +118,7 @@ screenshots it in headless Chrome into `assets/` (1024 px icon, 2732 px splash),
 | `src/detect.ts` | Luminance analyzer (sync + async), blob detection |
 | `src/tracker.ts` | Hole tracking and smoothing |
 | `src/sources.ts` | Camera (with exposure) and demo-feed frame sources |
-| `src/demo.ts` | The night-harbor sample photo and animated demo |
+| `src/demo.ts` | The night-harbor scene for the animated demo |
 | `src/platform.ts` | Native vs web: share sheet, Web Share, download |
 | `src/gl/lut.ts` | Lensing lookup table |
 | `src/gl/postfx.ts` | Scene targets, bloom pyramid, final pass |

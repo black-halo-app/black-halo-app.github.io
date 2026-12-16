@@ -24,15 +24,14 @@
         </div>
 
         <div class="empty" id="emptyCamera" data-mode="camera">
-          <h2 class="empty-title">Point it at lights after dark.</h2>
-          <p class="empty-text">Street lamps, the moon, headlights: each one becomes a black hole that bends the scene around it.</p>
+          <h2 class="empty-title">Turn any light into a black hole.</h2>
+          <p class="empty-text">Every bright light in the frame, from lamps and headlights to screens and the sun, becomes a black hole that bends the picture around it. Take live pictures with the camera, or edit photos you already have.</p>
           <div class="empty-actions">
             <button class="pill primary" id="startCamera">Turn on camera</button>
-            <button class="pill" id="demoFeed">Watch the demo</button>
+            <button class="pill" id="demoFeed">Try the demo</button>
           </div>
-          <p class="empty-more">
-            Or open a photo with the button by the shutter, or <button class="link" id="demo">try the sample photo</button>.
-          </p>
+          <!-- How to install, worded for this device by main.ts; hidden once installed. -->
+          <p class="empty-more" id="installHint" hidden></p>
         </div>
 
         <div class="flash" id="flash" aria-hidden="true"></div>
@@ -83,13 +82,15 @@
       </section>
 
       <header class="topbar">
-        <h1 class="wordmark" data-mode="camera">Black Halo</h1>
-        <!-- Photo view: back to the camera. -->
-        <button class="close" id="closePhoto" data-mode="photo" title="Back to camera" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
-          <span class="sr">Back to camera</span>
-        </button>
-        <p class="count" id="count" hidden></p>
+        <h1 class="wordmark">Black Halo</h1>
+        <div class="topbar-end">
+          <p class="count" id="count" hidden></p>
+          <!-- Photo view: hold to see the original. -->
+          <button class="float" id="compare" data-mode="photo" title="Hold to see the original" disabled hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4v16" /><path d="M12 4a8 8 0 0 0 0 16z" class="fill" /></svg>
+            <span class="sr">Hold to see the original</span>
+          </button>
+        </div>
       </header>
 
       <p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
@@ -150,13 +151,13 @@
             </span>
           </button>
 
-          <button class="round" id="flip" data-mode="camera" title="Switch camera" disabled>
+          <button class="round" id="flip" title="Switch camera" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11a7.5 7.5 0 0 1 13-4.2L19.5 9M19.5 4.5V9H15M19.5 13a7.5 7.5 0 0 1-13 4.2L4.5 15M4.5 19.5V15H9" /></svg>
             <span class="sr">Switch camera</span>
           </button>
-          <button class="round" id="compare" data-mode="photo" title="Hold to see the original" disabled hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4v16" /><path d="M12 4a8 8 0 0 0 0 16z" class="fill" /></svg>
-            <span class="sr">Hold to see the original</span>
+          <button class="round" id="back" title="Close" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+            <span class="sr" id="backLabel">Close</span>
           </button>
         </div>
 

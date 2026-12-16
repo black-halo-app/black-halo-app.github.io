@@ -141,15 +141,17 @@ svg .fill { fill: currentColor; stroke: none; }
 }
 .count.none { color: var(--ash); }
 
-/* Photo view: back to the camera. Floats over the picture, so it takes taps
+.topbar-end { display: flex; align-items: center; gap: 8px; }
+
+/* Photo view's compare button. Floats over the picture, so it takes taps
    even though the rest of the top bar lets them through to the picture. */
-.close {
+.float {
   pointer-events: auto;
   display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  margin: -4px 0 -4px -8px;
+  margin: -4px 0;
   border: 0;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.5);
@@ -157,8 +159,9 @@ svg .fill { fill: currentColor; stroke: none; }
   backdrop-filter: blur(12px);
   cursor: pointer;
 }
-.close svg { width: 20px; height: 20px; stroke-width: 2; }
-.close:hover { background: rgba(0, 0, 0, 0.7); }
+.float svg { width: 20px; height: 20px; stroke-width: 2; }
+.float:hover { background: rgba(0, 0, 0, 0.7); }
+.float:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ---- toast ----------------------------------------------------------------- */
 .toast {
@@ -199,6 +202,7 @@ svg .fill { fill: currentColor; stroke: none; }
 .empty-text { margin: 0 0 26px; color: var(--ash); text-wrap: pretty; }
 .empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .empty-more { margin: 22px 0 0; font-size: var(--t-sm); color: var(--ash); text-wrap: pretty; }
+.empty-more strong { color: var(--bone); font-weight: 500; }
 .link {
   padding: 0;
   border: 0;

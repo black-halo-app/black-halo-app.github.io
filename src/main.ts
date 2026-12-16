@@ -2,7 +2,6 @@ import './style.css';
 import { BlackHoleRenderer, loadPhoto, type RenderParams } from './renderer';
 import { detectBlackHoles, SHADOW_RADIUS, type BlackHole, type DetectOptions } from './detect';
 import { MAX_HOLES } from './shaders/chunks';
-import { createDemoScene } from './demo';
 import { HoleTracker } from './tracker';
 import { CameraSource, DemoFeed, type Facing, type FrameSource } from './sources';
 import { isNative, platform, saveOrShare, type SaveResult } from './platform';
@@ -25,6 +24,7 @@ const buttons = {
   flip: $<HTMLButtonElement>('flip'),
   capture: $<HTMLButtonElement>('capture'),
   compare: $<HTMLButtonElement>('compare'),
+  back: $<HTMLButtonElement>('back'),
 };
 
 const sliders = {
@@ -233,6 +233,7 @@ async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   showFrame(true);
   buttons.flip.disabled = !(source instanceof CameraSource);
   buttons.capture.disabled = false;
+  syncSideButton();
   configureExposure(source);
   lastFrame = fpsSince = performance.now();
   fpsFrames = 0;
@@ -248,6 +249,30 @@ function stopLive(): void {
   buttons.flip.disabled = buttons.capture.disabled = true;
   exposureChip.hidden = true;
   if (openKey === 'exposure') closeAdjust();
+  syncSideButton();
+}
+
+/**
+ * The button right of the shutter: switch camera while the camera is on (or
+ * off, dimmed), × in the demo and in the photo view. × always goes one step back:
+ * photo → camera view, demo → start screen.
+ */
+function syncSideButton(): void {
+  const closable = mode === 'photo' || live instanceof DemoFeed;
+  buttons.flip.hidden = closable;
+  buttons.back.hidden = !closable;
+  const label = mode === 'photo' ? 'Close photo' : 'Stop the demo';
+  buttons.back.title = label;
+  $('backLabel').textContent = label;
+}
+
+/** One step back from wherever you are: photo → camera view, demo → start screen. */
+function goBack(): void {
+  if (mode === 'photo') closePhoto();
+  else if (live instanceof DemoFeed) {
+    stopLive();
+    showFrame(false);
+  }
 }
 
 const exposureChip = $<HTMLButtonElement>('exposureChip');
@@ -321,7 +346,7 @@ function setMode(next: Mode): void {
   if (next === 'photo') resumeLive = live ? currentOpen : null;
   mode = next;
   app.dataset.mode = mode;
-  // Buttons that belong to one view (shutter/save, flip/compare, wordmark/close).
+  // Buttons that belong to one view (shutter/save, compare).
   document.querySelectorAll<HTMLElement>('.controls [data-mode], .topbar [data-mode]').forEach((el) => {
     el.hidden = el.dataset.mode !== mode;
   });
@@ -334,6 +359,7 @@ function setMode(next: Mode): void {
   } else {
     showFrame(false);
   }
+  syncSideButton();
 }
 
 function showFrame(visible: boolean): void {
@@ -505,6 +531,41 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isNative) {
 }
 
 /**
+ * "Install it as an app" line on the start screen, worded for this device.
+ * Hidden inside the native apps and once installed. Where the browser offers
+ * its own install dialog (Chrome, Edge), the line becomes a one-tap button.
+ */
+const installHint = $('installHint');
+const installed =
+  isNative ||
+  matchMedia('(display-mode: standalone)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+if (!installed) {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const steps = ios
+    ? 'in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.'
+    : /Android/.test(ua)
+      ? 'open the browser menu <strong>⋮</strong> and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.'
+      : 'in Chrome or Edge, click the install icon at the right of the address bar; in Safari, choose <strong>File › Add to Dock</strong>.';
+  installHint.innerHTML = `Install it as an app to use it full screen and offline: ${steps}`;
+  installHint.hidden = false;
+}
+
+type InstallPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> };
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); // our own button instead of the browser's banner
+  const prompt = e as InstallPrompt;
+  installHint.innerHTML = 'Use it full screen and offline: <button class="link" type="button">install it as an app</button>.';
+  installHint.hidden = false;
+  installHint.querySelector('button')!.addEventListener('click', async () => {
+    await prompt.prompt();
+    if ((await prompt.userChoice).outcome === 'accepted') installHint.hidden = true;
+  });
+});
+addEventListener('appinstalled', () => (installHint.hidden = true));
+
+/**
  * Release the camera while the app/tab is in the background (iOS cuts it off
  * anyway) and bring it back, same lens, when the user returns.
  */
@@ -546,11 +607,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-reset]').forEach((btn) => {
 frame.addEventListener('click', closeAdjust);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  // Escape steps back one level: first the sheet, then the photo.
+  // Escape steps back one level: first the sheet, then like ×.
   if (openKey) closeAdjust();
-  else closePhoto();
+  else goBack();
 });
-$('closePhoto').addEventListener('click', closePhoto);
+buttons.back.addEventListener('click', goBack);
 
 showMask.addEventListener('click', () => {
   maskOn = !maskOn;
@@ -581,9 +642,6 @@ fileInput.addEventListener('change', () => {
 
 /** Demos match the screen's shape, so they fill a phone in either orientation. */
 const portrait = () => stage.clientHeight > stage.clientWidth;
-$('demo').addEventListener('click', () => {
-  openPhoto(portrait() ? createDemoScene(1080, 1440) : createDemoScene(1600, 1067), null);
-});
 $('startCamera').addEventListener('click', () => void startLive(() => CameraSource.open('environment')));
 $('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed(portrait())));
 buttons.flip.addEventListener('click', () => {
