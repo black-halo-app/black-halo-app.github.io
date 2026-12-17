@@ -1,5 +1,4 @@
 import { createDemoFeedCanvas } from './demo';
-import { nativeExposureRange, setNativeExposure } from './exposure-ios';
 
 /** Anything the live loop can upload as a texture each frame. */
 export interface FrameSource {
@@ -17,31 +16,12 @@ export interface FrameSource {
 
 export type Facing = 'environment' | 'user';
 
-/** Exposure compensation range in EV, from the Image Capture spec (Android only today). */
-export interface ExposureRange {
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-}
-
-// Not in TypeScript's DOM lib yet: Image Capture extensions to MediaStreamTrack.
-type ImageCaptureCapabilities = MediaTrackCapabilities & {
-  exposureCompensation?: { min: number; max: number; step: number };
-};
-type ImageCaptureSettings = MediaTrackSettings & { exposureCompensation?: number };
-type ImageCaptureConstraints = MediaTrackConstraints & {
-  advanced?: (MediaTrackConstraintSet & { exposureCompensation?: number })[];
-};
 
 export class CameraSource implements FrameSource {
   readonly element: HTMLVideoElement;
   private stream: MediaStream | null = null;
   /** More than one camera to switch between. */
   canSwitch = false;
-  /** iPhone app only, experimental: exposure through the native plugin (exposure-ios.ts). */
-  private nativeRange: ExposureRange | null = null;
-  private nativeChanged = false;
 
   private constructor(public facing: Facing) {
     const video = document.createElement('video');
@@ -69,7 +49,6 @@ export class CameraSource implements FrameSource {
     // Device list is complete only after permission, i.e. now.
     const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
     src.canSwitch = devices.filter((d) => d.kind === 'videoinput').length > 1;
-    if (!src.webExposure) src.nativeRange = await nativeExposureRange(src.facing);
     src.element.srcObject = src.stream;
     await src.element.play();
     return src;
@@ -88,40 +67,11 @@ export class CameraSource implements FrameSource {
     return this.facing === 'user';
   }
 
-  /**
-   * The camera's exposure compensation range, or null where the platform doesn't
-   * expose it (iOS WebKit, most desktop webcams).
-   */
-  get exposure(): ExposureRange | null {
-    return this.webExposure ?? this.nativeRange;
-  }
-
-  private get webExposure(): ExposureRange | null {
-    const track = this.videoTrack;
-    if (!track?.getCapabilities) return null;
-    const range = (track.getCapabilities() as ImageCaptureCapabilities).exposureCompensation;
-    if (!range || range.max <= range.min) return null;
-    const value = (track.getSettings() as ImageCaptureSettings).exposureCompensation ?? 0;
-    return { min: range.min, max: range.max, step: range.step || 0.1, value };
-  }
-
-  /** Sets exposure compensation in EV. Negative values keep lights from clipping the frame. */
-  async setExposure(ev: number): Promise<void> {
-    if (this.nativeRange) {
-      this.nativeChanged = true;
-      return setNativeExposure(this.facing, ev);
-    }
-    const constraints: ImageCaptureConstraints = { advanced: [{ exposureCompensation: ev }] };
-    await this.videoTrack?.applyConstraints(constraints);
-  }
-
   private get videoTrack(): MediaStreamTrack | undefined {
     return this.stream?.getVideoTracks()[0];
   }
 
   stop(): void {
-    // The native setting outlives the web view's camera: put it back.
-    if (this.nativeChanged) void setNativeExposure(this.facing, 0).catch(() => {});
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.element.srcObject = null;

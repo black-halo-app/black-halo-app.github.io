@@ -17,7 +17,7 @@ npm run dev
 
 Open the printed URL. It works like a phone's camera app: **Turn on camera**, or **Try the demo** for an
 animated night harbor without a camera. The buttons above the shutter (Threshold, Size, Tilt, Doppler, Color, Disk,
-Glow, Exposure where supported, Detect) open one slider at a time.
+Glow, Detect) open one slider at a time.
 
 To use a photo instead, tap the gallery button left of the shutter or drop an image on the page. In the photo view the shutter saves the image and holding the half-circle button at the top right
 shows the original. The button right of the shutter switches cameras; in the photo view and the demo it becomes ×
@@ -54,10 +54,6 @@ Native specifics:
 - **Permissions:** camera (`NSCameraUsageDescription` / `CAMERA`) and, on iOS, adding to Photos
   (`NSPhotoLibraryAddUsageDescription`, needed by the share sheet's "Save Image").
 - **Saving:** the app writes the JPEG to its cache and opens the system share sheet (`src/platform.ts`).
-- **Exposure:** the Exposure button appears only where the camera supports exposure compensation (Android).
-  iOS WebKit doesn't give web content control of camera exposure. **Experiment:** the iOS app has its own
-  native plugin (`ios/App/App/ExposurePlugin.swift`, `src/exposure-ios.ts`) that sets the camera's exposure
-  bias from the app's process; it is untested on a real iPhone and may not reach the web view's camera.
 - **App ID:** `app.blackhalo` in `capacitor.config.ts` is a placeholder; change it to a reverse domain you own
   before publishing.
 - **Simulator:** the iOS Simulator has no camera; use **Try the demo** there, and a real iPhone for the camera.
@@ -119,7 +115,7 @@ screenshots it in headless Chrome into `assets/` (1024 px icon, 2732 px splash),
 | `src/renderer.ts` | WebGL context, frame upload, photo/live rendering |
 | `src/detect.ts` | Luminance analyzer (sync + async), blob detection |
 | `src/tracker.ts` | Hole tracking and smoothing |
-| `src/sources.ts` | Camera (with exposure) and demo-feed frame sources |
+| `src/sources.ts` | Camera and demo-feed frame sources |
 | `src/demo.ts` | The night-harbor scene for the animated demo |
 | `src/platform.ts` | Native vs web: share sheet, Web Share, download |
 | `src/gl/lut.ts` | Lensing lookup table |
@@ -134,6 +130,6 @@ screenshots it in headless Chrome into `assets/` (1024 px icon, 2732 px splash),
 - [x] Phase 1: web photo mode
 - [x] Phase 2: camera mode (async detection, tracking, lensing lookup table)
 - [x] Phase 3: bloom, full-resolution tiled export, high-quality camera capture
-- [x] Phase 4: Capacitor shells for iOS and Android (permissions, native share/save, exposure on Android)
+- [x] Phase 4: Capacitor shells for iOS and Android (permissions, native share/save)
 - [x] App icons and splash screens (rendered by the app's own shader)
 - [x] PWA (offline, installable)

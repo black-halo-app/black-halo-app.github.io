@@ -234,7 +234,6 @@ async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   buttons.flip.disabled = !(source instanceof CameraSource && source.canSwitch);
   buttons.capture.disabled = false;
   syncSideButton();
-  configureExposure(source);
   lastFrame = fpsSince = performance.now();
   fpsFrames = 0;
   lastCount = -1;
@@ -248,8 +247,6 @@ function stopLive(): void {
   frame.classList.remove('mirrored');
   fitLive();
   buttons.flip.disabled = buttons.capture.disabled = true;
-  exposureChip.hidden = true;
-  if (openKey === 'exposure') closeAdjust();
   syncSideButton();
 }
 
@@ -274,27 +271,6 @@ function goBack(): void {
     stopLive();
     showFrame(false);
   }
-}
-
-const exposureChip = $<HTMLButtonElement>('exposureChip');
-const exposureSlider = $<HTMLInputElement>('exposure');
-const exposureOut = $<HTMLOutputElement>('exposureOut');
-
-/** Shows the exposure slider only if this camera supports exposure compensation. */
-function configureExposure(source: FrameSource): void {
-  const range = source instanceof CameraSource ? source.exposure : null;
-  exposureChip.hidden = !range;
-  if (!range) return;
-  exposureSlider.min = String(range.min);
-  exposureSlider.max = String(range.max);
-  exposureSlider.step = String(range.step);
-  exposureSlider.value = exposureSlider.defaultValue = String(range.value);
-  exposureOut.textContent = formatEv(range.value);
-  paintSlider(exposureSlider);
-}
-
-function formatEv(ev: number): string {
-  return `${ev > 0 ? '+' : ''}${ev.toFixed(1)} EV`;
 }
 
 function liveLoop(now: number): void {
@@ -527,11 +503,10 @@ function showError(err: unknown): void {
 
 // ---- adjustments ------------------------------------------------------------
 
-type AdjustKey = SliderKey | 'exposure';
-let openKey: AdjustKey | null = null;
+let openKey: SliderKey | null = null;
 
 /** Shows one setting's slider in the sheet; the same button again closes it. */
-function openAdjust(key: AdjustKey): void {
+function openAdjust(key: SliderKey): void {
   if (openKey === key) return closeAdjust();
   openKey = key;
   sheet.hidden = false;
@@ -628,15 +603,9 @@ document.addEventListener('visibilitychange', () => {
 // ---- wiring -------------------------------------------------------------
 
 for (const { el } of Object.values(sliders)) el.addEventListener('input', scheduleUpdate);
-exposureSlider.addEventListener('input', () => {
-  const ev = parseFloat(exposureSlider.value);
-  exposureOut.textContent = formatEv(ev);
-  paintSlider(exposureSlider);
-  if (live instanceof CameraSource) live.setExposure(ev).catch((err) => console.warn('Exposure', err));
-});
 
 document.querySelectorAll<HTMLButtonElement>('[data-adjust]').forEach((chip) => {
-  chip.addEventListener('click', () => openAdjust(chip.dataset.adjust as AdjustKey));
+  chip.addEventListener('click', () => openAdjust(chip.dataset.adjust as SliderKey));
 });
 document.querySelectorAll<HTMLButtonElement>('[data-reset]').forEach((btn) => {
   btn.addEventListener('click', () => {
