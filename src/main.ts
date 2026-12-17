@@ -1,4 +1,5 @@
 import './style.css';
+import { playShutter } from './shutter-sound';
 import { BlackHoleRenderer, loadPhoto, type RenderParams } from './renderer';
 import { detectBlackHoles, SHADOW_RADIUS, type BlackHole, type DetectOptions } from './detect';
 import { MAX_HOLES } from './shaders/chunks';
@@ -457,6 +458,7 @@ function captureLive(): void {
   renderer.render(holes, renderParams(liveTime), 'photo');
   // Copy right away, while the frame just drawn is still in the canvas.
   const shot = visibleShot();
+  playShutter();
   blink();
   saveImage(shot)
     .then((result) => {
