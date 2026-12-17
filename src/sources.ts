@@ -32,7 +32,12 @@ export class CameraSource implements FrameSource {
     this.element = video;
   }
 
-  static async open(facing: Facing): Promise<CameraSource> {
+  /**
+   * Opens the camera facing that way. `quick`: one direct request only, no
+   * fallbacks, throwing if it doesn't give exactly that camera (used to try a
+   * switch while the current camera still runs).
+   */
+  static async open(facing: Facing, quick = false): Promise<CameraSource> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error(
         window.isSecureContext
@@ -41,7 +46,7 @@ export class CameraSource implements FrameSource {
       );
     }
     const src = new CameraSource(facing);
-    src.stream = await openStream(facing);
+    src.stream = quick ? await openExact(facing) : await openStream(facing);
     // Trust the camera we got over the one we asked for: mirroring and the next
     // switch go by it. Laptop webcams often don't say which way they face.
     const actual = src.videoTrack?.getSettings().facingMode;
@@ -106,7 +111,26 @@ function deviceFacing(d: MediaDeviceInfo): Facing | undefined {
 /** Errors that mean "not this camera" rather than "no camera at all" (permission, no support). */
 function recoverable(err: unknown): string | null {
   const name = (err as { name?: string } | null)?.name ?? 'Error';
-  return ['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(name) ? name : null;
+  if (!['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(name)) return null;
+  return describeCameraError(err);
+}
+
+/** A camera error's name, and for OverconstrainedError the constraint that failed (facingMode, width...). */
+export function describeCameraError(err: unknown): string {
+  const e = err as { name?: string; constraint?: string } | null;
+  const name = e?.name ?? 'Error';
+  return e?.constraint ? `${name} on ${e.constraint}` : name;
+}
+
+/** The camera facing that way, directly, or an error: no fallbacks. */
+async function openExact(facing: Facing): Promise<MediaStream> {
+  lastCameraNote = '';
+  const s = await getVideo({ facingMode: { exact: facing } });
+  if (streamFacing(s) === (facing === 'user' ? 'environment' : 'user')) {
+    stopStream(s);
+    throw Object.assign(new Error('Got the other camera'), { name: 'OverconstrainedError' });
+  }
+  return s;
 }
 
 /** Why the last switch landed on the wrong camera, for the message the app shows. */
@@ -148,7 +172,8 @@ async function openStream(facing: Facing): Promise<MediaStream> {
       notes.push(`${camera.label || 'camera'}: ${name}`);
     }
   }
-  notes.push(`${cameras.length} camera${cameras.length === 1 ? '' : 's'} listed`);
+  const names = cameras.map((c) => c.label || '?').join(', ');
+  notes.push(`${cameras.length} camera${cameras.length === 1 ? '' : 's'} listed${names ? `: ${names}` : ''}`);
   lastCameraNote = notes.join('; ');
   return getVideo({ facingMode: { ideal: facing } });
 }
