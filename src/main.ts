@@ -231,7 +231,7 @@ async function startLive(open: () => Promise<FrameSource>): Promise<void> {
   tracker.reset();
   frame.classList.toggle('mirrored', source.mirrored);
   showFrame(true);
-  buttons.flip.disabled = !(source instanceof CameraSource);
+  buttons.flip.disabled = !(source instanceof CameraSource && source.canSwitch);
   buttons.capture.disabled = false;
   syncSideButton();
   configureExposure(source);
@@ -246,6 +246,7 @@ function stopLive(): void {
   live?.stop();
   live = null;
   frame.classList.remove('mirrored');
+  fitLive();
   buttons.flip.disabled = buttons.capture.disabled = true;
   exposureChip.hidden = true;
   if (openKey === 'exposure') closeAdjust();
@@ -307,6 +308,8 @@ function liveLoop(now: number): void {
   lastFrame = now;
 
   renderer.setFrame(src.element, src.width, src.height);
+  // Frames change shape when the phone turns (or the camera switches).
+  if (src.width !== fitSize.w || src.height !== fitSize.h) fitLive();
   // Detection runs one frame behind: read last frame's grid, then start this frame's.
   const grid = renderer.pollDetection();
   if (grid) {
@@ -333,6 +336,43 @@ function liveLoop(now: number): void {
     fpsFrames = 0;
     fpsSince = now;
   }
+}
+
+/**
+ * Like a camera app, the live picture fills the viewfinder and its edges are
+ * cropped, instead of sitting between black bars, when the crop is small
+ * (phone cameras and the demo). Far-off shapes, such as a wide webcam in a tall
+ * window, still fit whole. Photos are always shown whole.
+ */
+const fitSize = { w: 0, h: 0 };
+function fitLive(): void {
+  const src = live;
+  let cover = false;
+  if (src?.ready && mode === 'camera' && stage.clientHeight > 0) {
+    fitSize.w = src.width;
+    fitSize.h = src.height;
+    const view = stage.clientWidth / stage.clientHeight;
+    const pic = src.width / src.height;
+    cover = Math.min(view, pic) / Math.max(view, pic) > 0.7; // loses under 30%
+  } else {
+    fitSize.w = fitSize.h = 0;
+  }
+  frame.classList.toggle('cover', cover);
+}
+new ResizeObserver(() => fitLive()).observe(stage);
+
+/** What the viewfinder shows of the rendered frame: all of it, or the middle when filling. */
+function visibleShot(): HTMLCanvasElement {
+  if (!frame.classList.contains('cover')) return canvas;
+  const view = stage.clientWidth / stage.clientHeight;
+  const { width: w, height: h } = canvas;
+  const sw = Math.min(w, Math.round(h * view));
+  const sh = Math.min(h, Math.round(w / view));
+  const shot = document.createElement('canvas');
+  shot.width = sw;
+  shot.height = sh;
+  shot.getContext('2d')!.drawImage(canvas, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, sw, sh);
+  return shot;
 }
 
 function currentFacing(): Facing {
@@ -439,10 +479,12 @@ const SAVE_MESSAGES: Record<SaveResult, (c: HTMLCanvasElement) => string> = {
 function captureLive(): void {
   if (!live) return;
   renderer.render(holes, renderParams(liveTime), 'photo');
+  // Copy right away, while the frame just drawn is still in the canvas.
+  const shot = visibleShot();
   blink();
-  saveImage(canvas)
+  saveImage(shot)
     .then((result) => {
-      if (result !== 'cancelled') toast(SAVE_MESSAGES[result](canvas));
+      if (result !== 'cancelled') toast(SAVE_MESSAGES[result](shot));
     })
     .catch(showError);
 }

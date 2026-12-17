@@ -106,6 +106,14 @@ svg .fill { fill: currentColor; stroke: none; }
   max-height: 100cqh;
 }
 .frame.mirrored { transform: scaleX(-1); }
+/* Live view filling the viewfinder; the edges that don't fit are cut off (main.ts: fitLive). */
+.frame.cover canvas {
+  width: 100cqw;
+  height: 100cqh;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+}
 #overlay { pointer-events: none; }
 
 /* ---- top bar --------------------------------------------------------------- */

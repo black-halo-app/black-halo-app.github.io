@@ -54,8 +54,10 @@ Native specifics:
 - **Permissions:** camera (`NSCameraUsageDescription` / `CAMERA`) and, on iOS, adding to Photos
   (`NSPhotoLibraryAddUsageDescription`, needed by the share sheet's "Save Image").
 - **Saving:** the app writes the JPEG to its cache and opens the system share sheet (`src/platform.ts`).
-- **Exposure:** the slider appears only where the camera supports exposure compensation (Android).
-  iOS WebKit doesn't expose camera exposure to web content, so on iPhone it needs a native camera plugin later.
+- **Exposure:** the Exposure button appears only where the camera supports exposure compensation (Android).
+  iOS WebKit doesn't give web content control of camera exposure. **Experiment:** the iOS app has its own
+  native plugin (`ios/App/App/ExposurePlugin.swift`, `src/exposure-ios.ts`) that sets the camera's exposure
+  bias from the app's process; it is untested on a real iPhone and may not reach the web view's camera.
 - **App ID:** `app.blackhalo` in `capacitor.config.ts` is a placeholder; change it to a reverse domain you own
   before publishing.
 - **Simulator:** the iOS Simulator has no camera; use **Try the demo** there, and a real iPhone for the camera.
@@ -135,6 +137,3 @@ screenshots it in headless Chrome into `assets/` (1024 px icon, 2732 px splash),
 - [x] Phase 4: Capacitor shells for iOS and Android (permissions, native share/save, exposure on Android)
 - [x] App icons and splash screens (rendered by the app's own shader)
 - [x] PWA (offline, installable)
-- [ ] Native camera plugin for iOS exposure control. Open question: iOS's web engine owns the camera feed in
-  its own process, so native exposure settings likely won't reach it; needs testing on a real iPhone. If
-  WebKit adds `exposureCompensation` to camera tracks, the existing slider appears on iOS without changes.
