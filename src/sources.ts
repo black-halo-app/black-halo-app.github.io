@@ -45,10 +45,14 @@ export class CameraSource implements FrameSource {
     // Trust the camera we got over the one we asked for: mirroring and the next
     // switch go by it. Laptop webcams often don't say which way they face.
     const actual = src.videoTrack?.getSettings().facingMode;
-    if (actual === 'user' || actual === 'environment') src.facing = actual;
-    // Device list is complete only after permission, i.e. now.
+    const knowsFacing = actual === 'user' || actual === 'environment';
+    if (knowsFacing) src.facing = actual;
+    // Switching makes sense with two or more cameras. The device list can't be
+    // relied on alone: iPhone Safari may list just the camera in use. A camera
+    // that says which way it faces is a phone's or tablet's, and those have a
+    // front and a back one; laptop webcams don't say.
     const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-    src.canSwitch = devices.filter((d) => d.kind === 'videoinput').length > 1;
+    src.canSwitch = knowsFacing || devices.filter((d) => d.kind === 'videoinput').length > 1;
     src.element.srcObject = src.stream;
     await src.element.play();
     return src;

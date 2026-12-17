@@ -655,9 +655,13 @@ fileInput.addEventListener('change', () => {
 const portrait = () => stage.clientHeight > stage.clientWidth;
 $('startCamera').addEventListener('click', () => void startLive(() => CameraSource.open('environment')));
 $('demoFeed').addEventListener('click', () => void startLive(async () => new DemoFeed(portrait())));
-buttons.flip.addEventListener('click', () => {
+buttons.flip.addEventListener('click', async () => {
   const next: Facing = currentFacing() === 'environment' ? 'user' : 'environment';
-  void startLive(() => CameraSource.open(next));
+  await startLive(() => CameraSource.open(next));
+  // The browser can hand back the same camera instead; say so, or the tap looks ignored.
+  if (live instanceof CameraSource && live.facing !== next) {
+    toast(`Couldn't switch to the ${next === 'user' ? 'front' : 'back'} camera.`, 3500, true);
+  }
 });
 buttons.save.addEventListener('click', () => void exportPhoto());
 buttons.capture.addEventListener('click', captureLive);
