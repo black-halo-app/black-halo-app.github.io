@@ -4,7 +4,7 @@ import { BlackHoleRenderer, loadPhoto, type RenderParams } from './renderer';
 import { detectBlackHoles, SHADOW_RADIUS, type BlackHole, type DetectOptions } from './detect';
 import { MAX_HOLES } from './shaders/chunks';
 import { HoleTracker } from './tracker';
-import { CameraSource, DemoFeed, type Facing, type FrameSource } from './sources';
+import { CameraSource, DemoFeed, lastCameraNote, type Facing, type FrameSource } from './sources';
 import { isNative, platform, saveOrShare, type SaveResult } from './platform';
 
 type Mode = 'photo' | 'camera';
@@ -662,7 +662,9 @@ buttons.flip.addEventListener('click', async () => {
   await startLive(() => CameraSource.open(next));
   // The browser can hand back the same camera instead; say so, or the tap looks ignored.
   if (live instanceof CameraSource && live.facing !== next) {
-    toast(`Couldn't switch to the ${next === 'user' ? 'front' : 'back'} camera.`, 3500, true);
+    // The note in brackets says what the browser answered, to help fix it.
+    const why = lastCameraNote ? ` (${lastCameraNote})` : '';
+    toast(`Couldn't switch to the ${next === 'user' ? 'front' : 'back'} camera.${why}`, 8000, true);
   }
 });
 buttons.save.addEventListener('click', () => void exportPhoto());

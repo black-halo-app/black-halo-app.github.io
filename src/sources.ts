@@ -82,21 +82,75 @@ export class CameraSource implements FrameSource {
   }
 }
 
+type Video = MediaTrackConstraints;
+const SIZE: Video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+const getVideo = (video: Video) => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...video, ...SIZE } });
+const stopStream = (s: MediaStream) => s.getTracks().forEach((t) => t.stop());
+
+/** Which way a stream's camera faces, if the browser says. */
+function streamFacing(s: MediaStream): Facing | undefined {
+  const f = s.getVideoTracks()[0]?.getSettings().facingMode;
+  return f === 'user' || f === 'environment' ? f : undefined;
+}
+
+/** Which way a listed camera faces, from its capabilities or its name, if either tells. */
+function deviceFacing(d: MediaDeviceInfo): Facing | undefined {
+  const caps = (d as InputDeviceInfo).getCapabilities?.().facingMode;
+  if (caps?.includes('user')) return 'user';
+  if (caps?.includes('environment')) return 'environment';
+  if (/front|user|facetime|selfie/i.test(d.label)) return 'user';
+  if (/back|rear|environment/i.test(d.label)) return 'environment';
+  return undefined;
+}
+
+/** Errors that mean "not this camera" rather than "no camera at all" (permission, no support). */
+function recoverable(err: unknown): string | null {
+  const name = (err as { name?: string } | null)?.name ?? 'Error';
+  return ['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(name) ? name : null;
+}
+
+/** Why the last switch landed on the wrong camera, for the message the app shows. */
+export let lastCameraNote = '';
+
 /**
- * Asks for the camera facing the given way. "exact" first: iOS Safari treats
- * an "ideal" facing as a hint and can hand back the camera already in use, so
- * switching would only mirror the picture. Where no camera faces that way
- * (most laptops have one), takes whichever camera there is.
+ * Opens the camera facing the given way, trying in turn:
+ * 1. by direction, "exact" (an "ideal" direction is only a hint to iOS Safari,
+ *    which can hand back the camera already in use);
+ * 2. camera by camera from the device list, skipping ones known to face the
+ *    other way, until one says it faces the right way;
+ * 3. whichever camera there is (most laptops have one webcam).
  */
 async function openStream(facing: Facing): Promise<MediaStream> {
-  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const notes: string[] = [];
+  lastCameraNote = '';
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { exact: facing }, ...size } });
+    const s = await getVideo({ facingMode: { exact: facing } });
+    if (streamFacing(s) !== (facing === 'user' ? 'environment' : 'user')) return s;
+    stopStream(s);
+    notes.push('direction gave the other camera');
   } catch (err) {
-    const name = (err as { name?: string } | null)?.name;
-    if (name !== 'OverconstrainedError' && name !== 'NotFoundError') throw err;
-    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, ...size } });
+    const name = recoverable(err);
+    if (!name) throw err;
+    notes.push(`direction: ${name}`);
   }
+
+  const cameras = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput');
+  for (const camera of cameras) {
+    const hint = deviceFacing(camera);
+    if (hint && hint !== facing) continue;
+    try {
+      const s = await getVideo({ deviceId: { exact: camera.deviceId } });
+      if (streamFacing(s) === facing || (!streamFacing(s) && hint === facing)) return s;
+      stopStream(s);
+    } catch (err) {
+      const name = recoverable(err);
+      if (!name) throw err;
+      notes.push(`${camera.label || 'camera'}: ${name}`);
+    }
+  }
+  notes.push(`${cameras.length} camera${cameras.length === 1 ? '' : 's'} listed`);
+  lastCameraNote = notes.join('; ');
+  return getVideo({ facingMode: { ideal: facing } });
 }
 
 /** Animated procedural scene for trying camera mode without a camera. */
