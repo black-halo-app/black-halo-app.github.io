@@ -4,7 +4,7 @@ import { BlackHoleRenderer, loadPhoto, type RenderParams } from './renderer';
 import { detectBlackHoles, SHADOW_RADIUS, type BlackHole, type DetectOptions } from './detect';
 import { MAX_HOLES } from './shaders/chunks';
 import { HoleTracker } from './tracker';
-import { CameraSource, DemoFeed, describeCameraError, lastCameraNote, type Facing, type FrameSource } from './sources';
+import { CameraSource, DemoFeed, type Facing, type FrameSource } from './sources';
 import { isNative, platform, saveOrShare, type SaveResult } from './platform';
 
 type Mode = 'photo' | 'camera';
@@ -665,19 +665,13 @@ buttons.flip.addEventListener('click', async () => {
   // it from the page right after the current camera stops. Phones that can't
   // run two cameras at once refuse this; then stop first and ask again.
   buttons.flip.disabled = true;
-  let first = '';
-  const early = await CameraSource.open(next, true).catch((err: unknown) => {
-    first = describeCameraError(err);
-    return null;
-  });
+  const early = await CameraSource.open(next, true).catch(() => null);
   if (early) await startLive(open, early);
   else await startLive(open);
-  // The browser can hand back the same camera instead; say so, or the tap looks
-  // ignored. The note in brackets says what the browser answered, to help fix it.
+  // The browser can hand back the same camera instead (the other one is
+  // missing or broken); say so, or the tap looks ignored.
   if (live instanceof CameraSource && live.facing !== next) {
-    const notes = [first && `camera on: ${first}`, lastCameraNote && `after stopping: ${lastCameraNote}`].filter(Boolean);
-    const why = notes.length ? ` (${notes.join('; ')})` : '';
-    toast(`Couldn't switch to the ${next === 'user' ? 'front' : 'back'} camera.${why}`, 10000, true);
+    toast(`The ${next === 'user' ? 'front' : 'back'} camera isn't available on this device.`, 4000, true);
   }
 });
 buttons.save.addEventListener('click', () => void exportPhoto());

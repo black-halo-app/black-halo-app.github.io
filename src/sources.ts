@@ -109,22 +109,13 @@ function deviceFacing(d: MediaDeviceInfo): Facing | undefined {
 }
 
 /** Errors that mean "not this camera" rather than "no camera at all" (permission, no support). */
-function recoverable(err: unknown): string | null {
-  const name = (err as { name?: string } | null)?.name ?? 'Error';
-  if (!['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(name)) return null;
-  return describeCameraError(err);
-}
-
-/** A camera error's name, and for OverconstrainedError the constraint that failed (facingMode, width...). */
-export function describeCameraError(err: unknown): string {
-  const e = err as { name?: string; constraint?: string } | null;
-  const name = e?.name ?? 'Error';
-  return e?.constraint ? `${name} on ${e.constraint}` : name;
+function recoverable(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name ?? '';
+  return ['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(name);
 }
 
 /** The camera facing that way, directly, or an error: no fallbacks. */
 async function openExact(facing: Facing): Promise<MediaStream> {
-  lastCameraNote = '';
   const s = await getVideo({ facingMode: { exact: facing } });
   if (streamFacing(s) === (facing === 'user' ? 'environment' : 'user')) {
     stopStream(s);
@@ -132,9 +123,6 @@ async function openExact(facing: Facing): Promise<MediaStream> {
   }
   return s;
 }
-
-/** Why the last switch landed on the wrong camera, for the message the app shows. */
-export let lastCameraNote = '';
 
 /**
  * Opens the camera facing the given way, trying in turn:
@@ -145,17 +133,12 @@ export let lastCameraNote = '';
  * 3. whichever camera there is (most laptops have one webcam).
  */
 async function openStream(facing: Facing): Promise<MediaStream> {
-  const notes: string[] = [];
-  lastCameraNote = '';
   try {
     const s = await getVideo({ facingMode: { exact: facing } });
     if (streamFacing(s) !== (facing === 'user' ? 'environment' : 'user')) return s;
     stopStream(s);
-    notes.push('direction gave the other camera');
   } catch (err) {
-    const name = recoverable(err);
-    if (!name) throw err;
-    notes.push(`direction: ${name}`);
+    if (!recoverable(err)) throw err;
   }
 
   const cameras = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput');
@@ -167,14 +150,9 @@ async function openStream(facing: Facing): Promise<MediaStream> {
       if (streamFacing(s) === facing || (!streamFacing(s) && hint === facing)) return s;
       stopStream(s);
     } catch (err) {
-      const name = recoverable(err);
-      if (!name) throw err;
-      notes.push(`${camera.label || 'camera'}: ${name}`);
+      if (!recoverable(err)) throw err;
     }
   }
-  const names = cameras.map((c) => c.label || '?').join(', ');
-  notes.push(`${cameras.length} camera${cameras.length === 1 ? '' : 's'} listed${names ? `: ${names}` : ''}`);
-  lastCameraNote = notes.join('; ');
   return getVideo({ facingMode: { ideal: facing } });
 }
 
